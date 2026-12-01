@@ -1,7 +1,8 @@
 package org.schabi.newpipe.extractor.services.bilibili.linkHandler;
 
 import java.io.IOException;
-import java.util.regex.Pattern;
+import java.net.URI;
+import java.net.URISyntaxException;
 
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.downloader.Downloader;
@@ -10,8 +11,8 @@ import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
 import org.schabi.newpipe.extractor.linkhandler.LinkHandlerFactory;
-import org.schabi.newpipe.extractor.services.bilibili.BilibiliService;
 import org.schabi.newpipe.extractor.services.bilibili.utils;
+import org.schabi.newpipe.extractor.utils.Utils;
 
 import static org.schabi.newpipe.extractor.services.bilibili.BilibiliService.LIVE_BASE_URL;
 
@@ -40,44 +41,52 @@ public class BilibiliStreamLinkHandlerFactory extends LinkHandlerFactory {
             }
         }
 
-        String p = "1";
-        String t = "0";
-        if (url.contains("p=")) {
-            p = url.split("p=")[1].split("&")[0];
-        }
-        if (url.contains("t=")) {
-            t = url.split("t=")[1].split("&")[0];
-        }
-        if (url.endsWith("/")) {
-            url = url.substring(0, url.length() - 1);
-        }
-        if (url.contains("/?")) {
-            url = url.replace("/?", "?");
+        final URI uri;
+        try {
+            uri = new URI(url);
+        } catch (URISyntaxException e) {
+            throw new ParsingException("Invalid BiliBili video URL", e);
         }
 
-        if (url.split("/")[url.split("/").length - 1].startsWith("BV")) {
-            String parseResult = url.split(Pattern.quote("/BV"))[1].split("\\?")[0].split("/")[0];
-            url = "BV" + parseResult + "?p=" + p;
-        } else if (url.contains("bvid=")) {
-            String parseResult = url.split(Pattern.quote("bvid="))[1].split("&")[0];
-            url = parseResult + "?p=" + p;
-        } else if (url.split("/")[url.split("/").length - 1].startsWith("av")) {
-            String parseResult = url.split(Pattern.quote("av"))[1].split("\\?")[0];
-            url = utils.av2bv(Long.parseLong(parseResult)) + "?p=" + p;
-        } else if (url.contains("aid=")) {
-            String parseResult = url.split(Pattern.quote("aid="))[1].split("&")[0];
-            url = utils.av2bv(Long.parseLong(parseResult)) + "?p=" + p;
-        } else if (url.contains(LIVE_BASE_URL) || url.contains("bangumi/play/")) {
-            url = url.split("/")[url.split("/").length - 1].split("\\?")[0];
+        final String path = uri.getRawPath();
+        if (path == null) {
+            throw new ParsingException("Not a bilibili video link.");
+        }
+        final String[] segments = path.split("/");
+        final String lastSegment = segments.length == 0 ? "" : segments[segments.length - 1];
+        final String query = uri.getRawQuery();
+        final String bvid = Utils.getQueryValue(query, "bvid");
+        final String aid = Utils.getQueryValue(query, "aid");
+        String id;
+        if (lastSegment.startsWith("BV")) {
+            id = lastSegment;
+        } else if (!Utils.isNullOrEmpty(bvid)) {
+            id = bvid;
+        } else if (lastSegment.startsWith("av") || aid != null) {
+            final String avId = lastSegment.startsWith("av") ? lastSegment.substring(2) : aid;
+            try {
+                id = utils.av2bv(Long.parseLong(avId));
+            } catch (NumberFormatException e) {
+                throw new ParsingException("Invalid BiliBili video ID", e);
+            }
+        } else if (LIVE_BASE_URL.equals(uri.getHost()) || path.startsWith(LIVE_BASE_URL + "/")
+                || path.contains("bangumi/play/")) {
+            id = lastSegment;
         } else {
             throw new ParsingException("Not a bilibili video link.");
         }
 
-        if (!t.equals("0")) {
-            url += "#timestamp=" + t;
+        if (id.startsWith("BV")) {
+            final String part = Utils.getQueryValue(query, "p");
+            id += "?p=" + (Utils.isNullOrEmpty(part) ? "1" : part);
         }
-
-        return url;
+        String timestamp = Utils.getQueryValue(query, "t");
+        final String fragment = uri.getFragment();
+        if (timestamp == null && fragment != null && fragment.startsWith("timestamp=")) {
+            timestamp = fragment.substring("timestamp=".length());
+        }
+        return Utils.isNullOrEmpty(timestamp) || "0".equals(timestamp)
+                ? id : id + "#timestamp=" + timestamp;
     }
 
     @Override
