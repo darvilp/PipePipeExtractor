@@ -11,6 +11,7 @@ import org.schabi.newpipe.extractor.subscription.SubscriptionExtractor;
 import org.schabi.newpipe.extractor.subscription.SubscriptionItem;
 
 import java.io.BufferedReader;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -106,7 +107,14 @@ public class YoutubeSubscriptionExtractor extends SubscriptionExtractor {
             while ((zipEntry = zipInputStream.getNextEntry()) != null) {
                 if (zipEntry.getName().toLowerCase().endsWith(".csv")) {
                     try {
-                        final List<SubscriptionItem> csvItems = fromCsvInputStream(zipInputStream);
+                        // The CSV reader closes its input when it finishes each candidate.
+                        final InputStream entryStream = new FilterInputStream(zipInputStream) {
+                            @Override
+                            public void close() throws IOException {
+                                zipInputStream.closeEntry();
+                            }
+                        };
+                        final List<SubscriptionItem> csvItems = fromCsvInputStream(entryStream);
 
                         // Return it only if it has items (it exits early if it's the wrong file
                         // format), otherwise try the next file
