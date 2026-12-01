@@ -4,6 +4,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.services.niconico.NiconicoService;
+import org.schabi.newpipe.extractor.services.niconico.NiconicoServiceParsingHelper;
 import org.schabi.newpipe.extractor.stream.StreamInfoItemExtractor;
 import org.schabi.newpipe.extractor.stream.StreamType;
 
@@ -98,17 +99,8 @@ public class NiconicoSearchContentItemExtractor implements StreamInfoItemExtract
 
     @Override
     public String getUploaderUrl() throws ParsingException {
-        JsonObject owner = item.getObject("owner");
-        if (owner != null) {
-            String ownerType = owner.getString("ownerType");
-            String id = owner.getString("id");
-            if (ownerType.equals("user")) {
-                return NiconicoService.BASE_URL + "/user/" + id;
-            } else if (ownerType.equals("channel")) {
-                return NiconicoService.BASE_URL + "/channel/" + id;
-            }
-        }
-        return "";
+        return Objects.toString(
+                NiconicoServiceParsingHelper.getUploaderUrl(item.getObject("owner")), "");
     }
 
     @Nullable

@@ -5,7 +5,7 @@ import com.grack.nanojson.JsonObject;
 import org.apache.commons.lang3.StringUtils;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItemExtractor;
-import org.schabi.newpipe.extractor.services.niconico.NiconicoService;
+import org.schabi.newpipe.extractor.services.niconico.NiconicoServiceParsingHelper;
 
 import javax.annotation.Nullable;
 
@@ -45,8 +45,7 @@ public class NiconicoPlaylistInfoItemExtractor implements PlaylistInfoItemExtrac
     @Nullable
     @Override
     public String getUploaderUrl() {
-        final String id = itemObject.getObject("owner").getString("id", "");
-        return id.isEmpty() ? null : NiconicoService.USER_URL + id;
+        return NiconicoServiceParsingHelper.getUploaderUrl(itemObject.getObject("owner"));
     }
 
     @Override
