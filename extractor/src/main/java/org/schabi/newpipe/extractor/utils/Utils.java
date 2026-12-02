@@ -162,8 +162,13 @@ public final class Utils {
     @Nullable
     public static String getQueryValue(@Nonnull final URL url,
                                        final String parameterName) {
-        final String urlQuery = url.getQuery();
+        return getQueryValue(url.getQuery(), parameterName);
+    }
 
+    /** Reads the first matching parameter from a raw query, excluding the leading question mark. */
+    @Nullable
+    public static String getQueryValue(@Nullable final String urlQuery,
+                                       final String parameterName) {
         if (urlQuery != null) {
             for (final String param : urlQuery.split("&")) {
                 final String[] params = param.split("=", 2);
@@ -177,6 +182,9 @@ public final class Utils {
                 }
 
                 if (query.equals(parameterName)) {
+                    if (params.length < 2) {
+                        return null;
+                    }
                     try {
                         return URLDecoder.decode(params[1], UTF_8);
                     } catch (final UnsupportedEncodingException e) {
