@@ -2,12 +2,14 @@ package org.schabi.newpipe.extractor.services.bilibili;
 
 import com.grack.nanojson.*;
 
+import org.apache.commons.lang3.math.NumberUtils;
 import org.brotli.dec.BrotliInputStream;
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.exceptions.AntiBotException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
+import org.schabi.newpipe.extractor.services.bilibili.linkHandler.BilibiliStreamLinkHandlerFactory;
 
 import java.io.*;
 import java.math.BigInteger;
@@ -22,6 +24,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.Inflater;
 
+import okhttp3.HttpUrl;
 import okio.ByteString;
 
 import static org.schabi.newpipe.extractor.services.bilibili.BilibiliService.WBI_IMG_URL;
@@ -79,12 +82,14 @@ public class utils {
         return tmp.and(MASK_CODE).xor(XOR_CODE).longValue();
     }
 
-    public static boolean isFirstP(String url) {
-        if (!url.contains("p=")) {
-            return true;
+    public static boolean isFirstP(final String urlOrId) {
+        final HttpUrl stream = HttpUrl.get(BilibiliStreamLinkHandlerFactory.baseUrl)
+                .resolve(urlOrId);
+        if (stream == null) {
+            return false;
         }
-        String p = url.split("p=")[1].split("&")[0];
-        return p.equals("1");
+        final String part = stream.queryParameter("p");
+        return part == null || NumberUtils.toInt(part) == 1;
     }
 
     public static String getUrl(String url, String id) {
