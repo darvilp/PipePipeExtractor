@@ -6,12 +6,14 @@ import org.apache.commons.lang3.StringUtils;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.services.niconico.NiconicoService;
+import org.schabi.newpipe.extractor.services.niconico.NiconicoServiceParsingHelper;
 import org.schabi.newpipe.extractor.stream.StreamInfoItemExtractor;
 import org.schabi.newpipe.extractor.stream.StreamType;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 
 import javax.annotation.Nullable;
 
@@ -79,7 +81,8 @@ public class NiconicoPlaylistContentItemExtractor implements StreamInfoItemExtra
 
     @Override
     public String getUploaderUrl() throws ParsingException {
-        return NiconicoService.USER_URL + item.getObject("owner").getString("id");
+        return Objects.toString(
+                NiconicoServiceParsingHelper.getUploaderUrl(item.getObject("owner")), "");
     }
 
     @Nullable

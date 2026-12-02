@@ -1,5 +1,7 @@
 package org.schabi.newpipe.extractor.services.niconico;
 
+import com.grack.nanojson.JsonObject;
+
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.exceptions.AntiBotException;
@@ -9,6 +11,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+
+import javax.annotation.Nullable;
 
 public final class NiconicoServiceParsingHelper {
     private NiconicoServiceParsingHelper() {
@@ -28,6 +32,19 @@ public final class NiconicoServiceParsingHelper {
             throw new AntiBotException(ServiceList.NicoNico.getServiceId(),
                     "NicoNico's firewall blocked the request", response.latestUrl(), null);
         }
+    }
+
+    @Nullable
+    public static String getUploaderUrl(final JsonObject owner) {
+        final String id = owner.getString("id", "");
+        if (id.isEmpty()) {
+            return null;
+        }
+        return switch (owner.getString("ownerType", "user")) {
+            case "channel" -> NiconicoService.CHANNEL_URL + id;
+            case "user" -> NiconicoService.USER_URL + id;
+            default -> null;
+        };
     }
 
     public static DateWrapper parseSnapshotDateTime(final String textDateTime) {
