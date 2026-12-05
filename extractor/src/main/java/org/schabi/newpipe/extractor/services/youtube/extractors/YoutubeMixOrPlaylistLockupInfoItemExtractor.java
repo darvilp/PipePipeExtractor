@@ -13,6 +13,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.List;
 
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubeMixTitle;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.extractPlaylistTypeFromPlaylistId;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getChannelIdFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
@@ -21,9 +22,6 @@ import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.hasArtistOrVerifiedIconBadgeAttachment;
 
 public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfoItemExtractor {
-
-    private static final String MIX_TITLE_PREFIX = "Mix - ";
-    private static final String ZULU_MIX_TITLE_PREFIX = "Imiksi - ";
 
     @Nonnull
     private final JsonObject lockupViewModel;
@@ -189,12 +187,8 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
         final String name = lockupMetadataViewModel.getObject("title")
                 .getString("content");
 
-        if (playlistType != PlaylistInfo.PlaylistType.NORMAL
-                && name.startsWith(ZULU_MIX_TITLE_PREFIX)) {
-            return MIX_TITLE_PREFIX + name.substring(ZULU_MIX_TITLE_PREFIX.length());
-        }
-
-        return name;
+        return playlistType == PlaylistInfo.PlaylistType.NORMAL
+                ? name : normalizeYoutubeMixTitle(name);
     }
 
     @Override

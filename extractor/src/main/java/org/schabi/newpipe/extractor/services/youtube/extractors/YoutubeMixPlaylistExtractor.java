@@ -109,7 +109,7 @@ public class YoutubeMixPlaylistExtractor extends PlaylistExtractor {
         if (isNullOrEmpty(name)) {
             throw new ParsingException("Could not get playlist name");
         }
-        return name;
+        return YoutubeParsingHelper.normalizeYoutubeMixTitle(name);
     }
 
     @Nonnull

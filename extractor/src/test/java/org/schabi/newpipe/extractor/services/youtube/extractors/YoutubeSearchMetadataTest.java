@@ -1,0 +1,163 @@
+package org.schabi.newpipe.extractor.services.youtube.extractors;
+
+import com.grack.nanojson.JsonObject;
+import com.grack.nanojson.JsonParser;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.schabi.newpipe.extractor.InfoItem;
+import org.schabi.newpipe.extractor.NewPipe;
+import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.downloader.CancellableCall;
+import org.schabi.newpipe.extractor.downloader.Downloader;
+import org.schabi.newpipe.extractor.downloader.Request;
+import org.schabi.newpipe.extractor.downloader.Response;
+import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
+import org.schabi.newpipe.extractor.stream.StreamInfoItem;
+
+import java.lang.reflect.Field;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class YoutubeSearchMetadataTest {
+    private Downloader previousDownloader;
+
+    @BeforeEach
+    void installOfflineDownloader() {
+        previousDownloader = NewPipe.getDownloader();
+        setDownloader(new Downloader() {
+            @Override
+            public Response execute(final Request request) {
+                throw new AssertionError("Unexpected network request: " + request.url());
+            }
+
+            @Override
+            public CancellableCall executeAsync(final Request request, final AsyncCallback callback) {
+                throw new AssertionError("Unexpected network request: " + request.url());
+            }
+        });
+    }
+
+    @AfterEach
+    void restoreDownloader() {
+        setDownloader(previousDownloader);
+    }
+
+    private static void setDownloader(final Downloader downloader) {
+        NewPipe.init(downloader, NewPipe.getPreferredLocalization(),
+                NewPipe.getPreferredContentCountry());
+    }
+
+    @Test
+    void searchUsesTheShortsChannelWhenTheReelProvidesIt() throws Exception {
+        final StreamInfoItem item = (StreamInfoItem) search(shortWithReelHeader()).get(0);
+
+        assertEquals("Mississippi Hippie", item.getUploaderName());
+        assertEquals("UCabcdefghijklmnopqrstuv", item.getUploaderId());
+        assertTrue(item.isShortFormContent());
+    }
+
+    @Test
+    void searchLeavesTheBylineEmptyWhenTheLockupHasNoChannel() throws Exception {
+        final StreamInfoItem item = (StreamInfoItem) search("""
+                {"shortsLockupViewModel": {
+                  "overlayMetadata": {"primaryText": {"content": "Another Short"}},
+                  "thumbnail": {"sources": [{"url": "https://i.ytimg.com/vi/examPL00002/hqdefault.jpg"}]},
+                  "onTap": {"innertubeCommand": {
+                    "commandMetadata": {"webCommandMetadata": {"url": "/shorts/examPL00002"}},
+                    "reelWatchEndpoint": {"videoId": "examPL00002"}
+                  }}
+                }}
+                """).get(0);
+
+        assertEquals("", item.getUploaderName());
+    }
+
+    @Test
+    void searchNormalizesTheZuluMixLabelAndKeepsCreatorPlaylistTitles() throws Exception {
+        final List<InfoItem> results = search(
+                lockup("RDeXamp1e0001", "Imiksi • Eurodance") + ","
+                        + lockup("PLexample", "Imiksi • My own playlist"));
+
+        assertEquals("Mix • Eurodance", results.get(0).getName());
+        assertEquals("YouTube", ((PlaylistInfoItem) results.get(0)).getUploaderName());
+        assertEquals("Imiksi • My own playlist", results.get(1).getName());
+    }
+
+    @Test
+    void legacyMixCardsAlsoNormalizeMiddleDotAndDashSeparators() throws Exception {
+        for (final String separator : List.of(" · ", " - ", "\u00a0•\u00a0")) {
+            final JsonObject renderer = JsonParser.object().from("""
+                    {"playlistId": "RDeXamp1e0001", "title": {"simpleText": "%s"}}
+                    """.formatted("Imiksi" + separator + "Eurodance"));
+            assertEquals("Mix" + separator + "Eurodance",
+                    new YoutubeMixOrPlaylistInfoItemExtractor(renderer).getName());
+        }
+    }
+
+    @Test
+    void openMixUsesTheSameLabelAsItsSearchResult() throws Exception {
+        final YoutubeMixPlaylistExtractor mix = (YoutubeMixPlaylistExtractor) ServiceList.YouTube
+                .getPlaylistExtractor("https://www.youtube.com/watch?v=eXamp1e0001&list=RDeXamp1e0001");
+        final Field playlist = YoutubeMixPlaylistExtractor.class.getDeclaredField("playlistData");
+        playlist.setAccessible(true);
+        playlist.set(mix, JsonParser.object().from("""
+                {"title": {"simpleText": "Imiksi • Eurodance"}}
+                """));
+
+        assertEquals("Mix • Eurodance", mix.getName());
+    }
+
+    private static List<InfoItem> search(final String rows) throws Exception {
+        final String url = "https://www.youtube.com/results?search_query=fixture";
+        final YoutubeSearchExtractor search = new YoutubeSearchExtractor(ServiceList.YouTube,
+                new SearchQueryHandler(url, url, "fixture", List.of(), List.of()));
+        final Field data = YoutubeSearchExtractor.class.getDeclaredField("initialData");
+        data.setAccessible(true);
+        data.set(search, JsonParser.object().from("""
+                {"contents": {"twoColumnSearchResultsRenderer": {"primaryContents": {
+                  "sectionListRenderer": {"contents": [
+                    {"itemSectionRenderer": {"contents": [%s]}}
+                  ]}
+                }}}}
+                """.formatted(rows)));
+        return search.getInitialPageInternal().getItems();
+    }
+
+    private static String lockup(final String playlistId, final String title) {
+        return """
+                {"lockupViewModel": {
+                  "contentId": "%s", "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                  "metadata": {"lockupMetadataViewModel": {"title": {"content": "%s"}}},
+                  "contentImage": {"collectionThumbnailViewModel": {"primaryThumbnail": {"thumbnailViewModel": {
+                    "image": {"sources": [{"url": "https://i.ytimg.com/vi/eXamp1e0001/hqdefault.jpg"}]}
+                  }}}},
+                  "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {
+                    "watchEndpoint": {"videoId": "eXamp1e0001", "playlistId": "%s"}
+                  }}}}
+                }}
+                """.formatted(playlistId, title, playlistId);
+    }
+
+    private static String shortWithReelHeader() {
+        return """
+                {"shortsLockupViewModel": {
+                  "overlayMetadata": {"primaryText": {"content": "Just Be Confident and Stand Tall!"}},
+                  "thumbnail": {"sources": [{"url": "https://i.ytimg.com/vi/eXamp1e0001/hqdefault.jpg"}]},
+                  "onTap": {"innertubeCommand": {
+                    "commandMetadata": {"webCommandMetadata": {"url": "/shorts/eXamp1e0001"}},
+                    "reelWatchEndpoint": {"videoId": "eXamp1e0001", "overlay": {"reelPlayerOverlayRenderer": {
+                      "reelPlayerHeaderSupportedRenderers": {"reelPlayerHeaderRenderer": {
+                        "channelTitleText": {"simpleText": "Mississippi Hippie"},
+                        "channelNavigationEndpoint": {"browseEndpoint": {"browseId": "UCabcdefghijklmnopqrstuv"}}
+                      }}
+                    }}}
+                  }}
+                }}
+                """;
+    }
+}

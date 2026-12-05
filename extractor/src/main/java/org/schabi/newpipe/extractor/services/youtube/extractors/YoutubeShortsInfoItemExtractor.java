@@ -3,6 +3,7 @@ package org.schabi.newpipe.extractor.services.youtube.extractors;
 import com.grack.nanojson.JsonObject;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.stream.StreamInfoItemExtractor;
 import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.extractor.utils.Utils;
@@ -64,9 +65,31 @@ public class YoutubeShortsInfoItemExtractor implements StreamInfoItemExtractor {
 
     @Override
     public String getUploaderName() throws ParsingException {
-        // The shorts lockup does not publish the channel name; extractors which know it from the
-        // context they parse override this method with the real name.
-        return "";
+        final String name = YoutubeParsingHelper.getTextFromObject(
+                getReelHeader().getObject("channelTitleText"));
+        // Many search lockups omit the reel header entirely.
+        return name == null ? "" : name;
+    }
+
+    @Nullable
+    @Override
+    public String getUploaderId() throws ParsingException {
+        return YoutubeParsingHelper.getChannelIdFromNavigationEndpoint(
+                getReelHeader().getObject("channelNavigationEndpoint"));
+    }
+
+    @Override
+    public String getUploaderUrl() throws ParsingException {
+        final String id = getUploaderId();
+        return id == null ? "" : "https://www.youtube.com/channel/" + id;
+    }
+
+    private JsonObject getReelHeader() {
+        return item.getObject("onTap").getObject("innertubeCommand")
+                .getObject("reelWatchEndpoint").getObject("overlay")
+                .getObject("reelPlayerOverlayRenderer")
+                .getObject("reelPlayerHeaderSupportedRenderers")
+                .getObject("reelPlayerHeaderRenderer");
     }
 
     @Nullable
