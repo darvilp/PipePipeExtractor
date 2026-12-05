@@ -55,6 +55,8 @@ public class YoutubePlaylistExtractor extends PlaylistExtractor {
     private static final String PLAYLIST_VIDEO_RENDERER = "playlistVideoRenderer";
     private static final String PLAYLIST_VIDEO_LIST_RENDERER = "playlistVideoListRenderer";
     private static final String VIDEO_OWNER_RENDERER = "videoOwnerRenderer";
+    private static final Pattern ZULU_ALBUM_LABEL = Pattern.compile(
+            "^I-albhamu(?=[\\p{Z}\\s]*[-–—•·])");
     private static final Pattern ZULU_PLAYLIST_OWNER_PATTERN = Pattern.compile(
             "^ka-(.+?)(?: (?:nomunye ongu|nabanye abangu)-\\d+)?$");
 
@@ -120,14 +122,17 @@ public class YoutubePlaylistExtractor extends PlaylistExtractor {
     @Nonnull
     @Override
     public String getName() throws ParsingException {
-        final String name = getTextFromObject(playlistInfo.getObject("title"));
-        if (!isNullOrEmpty(name)) {
-            return name;
+        String name = getTextFromObject(playlistInfo.getObject("title"));
+        if (isNullOrEmpty(name)) {
+            name = browseResponse.getObject("microformat")
+                    .getObject("microformatDataRenderer")
+                    .getString("title");
         }
 
-        return browseResponse.getObject("microformat")
-                .getObject("microformatDataRenderer")
-                .getString("title");
+        // OLAK5uy_ identifies YouTube's generated album playlists.
+        return name != null && getId().startsWith("OLAK5uy_")
+                ? ZULU_ALBUM_LABEL.matcher(name).replaceFirst("Album")
+                : name;
     }
 
     @Nonnull

@@ -112,6 +112,45 @@ class YoutubeSearchMetadataTest {
         assertEquals("Mix • Eurodance", mix.getName());
     }
 
+    @Test
+    void openAlbumNormalizesTheZuluLabelFromEitherTitleField() throws Exception {
+        final String name = "I-albhamu - Led Zeppelin IV (Remaster)";
+        final String expected = "Album - Led Zeppelin IV (Remaster)";
+
+        assertEquals(expected, playlistName("OLAK5uy_fixture", name, false));
+        assertEquals(expected, playlistName("OLAK5uy_fixture", name, true));
+    }
+
+    @Test
+    void openPlaylistPreservesUserTitlesAndAlbumNamesWithoutALabel() throws Exception {
+        assertEquals("I-albhamu - My compilation",
+                playlistName("PLfixture123", "I-albhamu - My compilation", false));
+        assertEquals("I-albhamu Yami",
+                playlistName("OLAK5uy_fixture", "I-albhamu Yami", false));
+    }
+
+    private static String playlistName(final String id, final String title,
+                                       final boolean useFallback) throws Exception {
+        final YoutubePlaylistExtractor playlist = (YoutubePlaylistExtractor) ServiceList.YouTube
+                .getPlaylistExtractor("https://www.youtube.com/playlist?list=" + id);
+        final Field sidebar = YoutubePlaylistExtractor.class.getDeclaredField("playlistInfo");
+        sidebar.setAccessible(true);
+        sidebar.set(playlist, JsonParser.object().from(useFallback ? "{}"
+                : """
+                    {"title": {"simpleText": "%s"}}
+                    """.formatted(title)));
+
+        if (useFallback) {
+            final Field response = YoutubePlaylistExtractor.class.getDeclaredField(
+                    "browseResponse");
+            response.setAccessible(true);
+            response.set(playlist, JsonParser.object().from("""
+                    {"microformat": {"microformatDataRenderer": {"title": "%s"}}}
+                    """.formatted(title)));
+        }
+        return playlist.getName();
+    }
+
     private static List<InfoItem> search(final String rows) throws Exception {
         final String url = "https://www.youtube.com/results?search_query=fixture";
         final YoutubeSearchExtractor search = new YoutubeSearchExtractor(ServiceList.YouTube,
