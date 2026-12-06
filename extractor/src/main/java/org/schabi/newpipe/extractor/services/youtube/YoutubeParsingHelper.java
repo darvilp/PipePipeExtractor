@@ -397,6 +397,14 @@ YoutubeParsingHelper {
         }
     }
 
+    private static final Pattern ZULU_MIX_LABEL = Pattern.compile("^Imiksi(?=$|[\\p{Z}\\s]*[-–—•·])");
+
+    /** Normalizes YouTube's generated Mix label while preserving the separator and subject. */
+    @Nullable
+    public static String normalizeYoutubeMixTitle(@Nullable final String title) {
+        return title == null ? null : ZULU_MIX_LABEL.matcher(title).replaceFirst("Mix");
+    }
+
     /**
      * Checks if the given playlist id is a YouTube Mix (auto-generated playlist)
      * Ids from a YouTube Mix start with "RD"
