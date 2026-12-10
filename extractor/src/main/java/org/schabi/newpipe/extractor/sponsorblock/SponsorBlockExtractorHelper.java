@@ -75,6 +75,11 @@ public final class SponsorBlockExtractorHelper {
             categoryParamList.add(SponsorBlockCategory.FILLER.getApiName());
         }
 
+        if (apiSettings.includeHookCategory
+                && extractor.getServiceId() == ServiceList.YouTube.getServiceId()) {
+            categoryParamList.add(SponsorBlockCategory.HOOK.getApiName());
+        }
+
         if (categoryParamList.isEmpty()) {
             return new SponsorBlockSegment[0];
         }
@@ -166,7 +171,10 @@ public final class SponsorBlockExtractorHelper {
         if (segment.category == SponsorBlockCategory.PENDING) {
             return null;
         }
-
+        if (segment.category == SponsorBlockCategory.HOOK
+                && streamInfo.getServiceId() != ServiceList.YouTube.getServiceId()) {
+            throw new IOException("SponsorBlock Hook/Greetings is supported only on YouTube");
+        }
 
         String videoId = streamInfo.getId();
         videoId = videoId.split("\\?")[0];
