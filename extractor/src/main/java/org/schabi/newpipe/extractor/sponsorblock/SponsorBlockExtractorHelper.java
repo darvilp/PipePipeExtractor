@@ -67,6 +67,9 @@ public final class SponsorBlockExtractorHelper {
         if (apiSettings.includeFillerCategory) {
             categoryParamList.add(SponsorBlockCategory.FILLER.getApiName());
         }
+        if (apiSettings.includeHookCategory) {
+            categoryParamList.add(SponsorBlockCategory.HOOK.getApiName());
+        }
 
         if (categoryParamList.isEmpty()) {
             return new SponsorBlockSegment[0];
