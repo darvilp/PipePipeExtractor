@@ -36,6 +36,9 @@ public final class Utils {
     public static final String EMPTY_STRING = "";
     private static final Pattern M_PATTERN = Pattern.compile("(https?)?://m\\.");
     private static final Pattern WWW_PATTERN = Pattern.compile("(https?)?://www\\.");
+    private static final Pattern GOOGLE_HOST = Pattern.compile(
+            "(?:[a-z0-9-]+\\.)*google\\.(?:com|[a-z]{2}|(?:co|com)\\.[a-z]{2})",
+            Pattern.CASE_INSENSITIVE);
 
     private Utils() {
         // no instance
@@ -151,7 +154,7 @@ public final class Utils {
      * Get the value of a URL-query by name.
      *
      * <p>
-     * If an url-query is give multiple times, only the value of the first query is returned.
+     * Only the first matching parameter is used. A missing or malformed value returns null.
      * </p>
      *
      * @param url           the url to be used
@@ -171,26 +174,9 @@ public final class Utils {
                                        final String parameterName) {
         if (urlQuery != null) {
             for (final String param : urlQuery.split("&")) {
-                final String[] params = param.split("=", 2);
-
-                String query;
-                try {
-                    query = URLDecoder.decode(params[0], UTF_8);
-                } catch (final UnsupportedEncodingException e) {
-                    // Cannot decode string with UTF-8, using the string without decoding
-                    query = params[0];
-                }
-
-                if (query.equals(parameterName)) {
-                    if (params.length < 2) {
-                        return null;
-                    }
-                    try {
-                        return URLDecoder.decode(params[1], UTF_8);
-                    } catch (final UnsupportedEncodingException e) {
-                        // Cannot decode string with UTF-8, using the string without decoding
-                        return params[1];
-                    }
+                final String[] parts = param.split("=", 2);
+                if (parameterName.equals(decodeQueryComponent(parts[0]))) {
+                    return parts.length == 2 ? decodeQueryComponent(parts[1]) : null;
                 }
             }
         }
@@ -198,11 +184,20 @@ public final class Utils {
         return null;
     }
 
+    @Nullable
+    private static String decodeQueryComponent(final String component) {
+        try {
+            return decodeUrlUtf8(component);
+        } catch (final IllegalArgumentException | UnsupportedEncodingException e) {
+            return null;
+        }
+    }
+
     /**
      * Convert a string to a {@link URL URL object}.
      *
      * <p>
-     * Defaults to HTTP if no protocol is given.
+     * Defaults to HTTPS if no protocol is given.
      * </p>
      *
      * @param url the string to be converted to a URL-Object
@@ -281,13 +276,20 @@ public final class Utils {
      * @return an url with no Google search redirects
      */
     public static String followGoogleRedirectIfNeeded(final String url) {
+        if (isNullOrEmpty(url)) {
+            return url;
+        }
         // If the url is a redirect from a Google search, extract the actual URL
         try {
             final URL decoded = Utils.stringToURL(url);
-            if (decoded.getHost().contains("google") && decoded.getPath().equals("/url")) {
-                return URLDecoder.decode(Parser.matchGroup1("&url=([^&]+)(?:&|$)", url), UTF_8);
+            if ("/url".equals(decoded.getPath())
+                    && GOOGLE_HOST.matcher(decoded.getHost()).matches()) {
+                final String target = getQueryValue(decoded, "url");
+                if (!isNullOrEmpty(target)) {
+                    return target;
+                }
             }
-        } catch (final Exception ignored) {
+        } catch (final MalformedURLException ignored) {
         }
 
         // URL is not a Google search redirect
