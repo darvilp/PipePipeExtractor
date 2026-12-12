@@ -11,10 +11,12 @@ import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.linkhandler.ChannelTabs;
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler;
+import org.schabi.newpipe.extractor.playlist.PlaylistExtractor;
 import org.schabi.newpipe.extractor.search.filter.FilterItem;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeChannelHelper;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeChannelLinkHandlerFactory;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeChannelTabLinkHandlerFactory;
+import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 import org.schabi.newpipe.extractor.utils.JsonUtils;
 
 import javax.annotation.Nonnull;
@@ -148,15 +150,62 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
 
             nextPage = getNextPageFrom(continuation, channelIds);
         }
+        final String query = getSearchQuery();
+        if (!isNullOrEmpty(query) && collector.getItems().isEmpty()) {
+            // An ordinary empty InfoItemsPage drops its token. Resolve a deferred first
+            // page once, before deciding there were no results.
+            if (nextPage != null) {
+                return getPage(nextPage);
+            }
+            if (collector.getErrors().isEmpty()) {
+                collectMatchingUploads(collector, query.trim().toLowerCase(Locale.ROOT));
+            }
+        }
         if (ServiceList.YouTube.getFilterTypes().contains("channels")) {
             collector.applyBlocking(ServiceList.YouTube.getFilterConfig());
         }
         return new InfoItemsPage<>(collector, nextPage);
     }
 
+    /** A channel may have uploads even when its search tab returns no results. */
+    private void collectMatchingUploads(final MultiInfoItemsCollector collector,
+                                        final String query)
+            throws IOException, ExtractionException {
+        if (query.isEmpty() || !channelId.matches("UC[A-Za-z0-9_-]{22}")
+                || YoutubeChannelHelper.getChannelAgeGateRenderer(jsonResponse) != null) {
+            return;
+        }
+
+        // YouTube's uploads playlist has the same ID with UC replaced by UU.
+        // Limit a search miss to one extra request, never a full channel crawl.
+        final PlaylistExtractor uploads = getService().getPlaylistExtractor(
+                "UU" + channelId.substring(2), Collections.emptyList(), null);
+        uploads.fetchPage();
+        final List<InfoItem> matches = new ArrayList<>();
+        for (final StreamInfoItem item : uploads.getInitialPage().getItems()) {
+            if (!isNullOrEmpty(item.getUploaderId()) && !channelId.equals(item.getUploaderId())) {
+                continue;
+            }
+            if (!item.getName().toLowerCase(Locale.ROOT).contains(query)) {
+                continue;
+            }
+            // Playlist rows sometimes omit the byline. Keep channel block rules effective.
+            item.setUploaderId(channelId);
+            if (isNullOrEmpty(item.getUploaderName())) {
+                item.setUploaderName(getChannelName());
+            }
+            matches.add(item);
+        }
+        collector.addAll(matches);
+    }
+
     @Nonnull
     private JsonArray getInitialItemsFrom(@Nonnull final JsonObject currentTabData) {
         final JsonObject tabContent = currentTabData.getObject("content");
+        if (ChannelTabs.SEARCH.equals(getTab()) && tabContent.has("sectionListRenderer")) {
+            // A grid can be followed by more sections and a continuation.
+            return tabContent.getObject("sectionListRenderer").getArray("contents");
+        }
         JsonArray items = tabContent
                 .getObject("sectionListRenderer")
                 .getArray("contents").getObject(0).getObject("itemSectionRenderer")
@@ -387,14 +436,16 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
         }
 
         final String urlSuffix = YoutubeChannelTabLinkHandlerFactory.getUrlSuffix(getTab());
+        final boolean search = ChannelTabs.SEARCH.equals(getTab());
 
         final JsonArray tabs = jsonResponse.getObject("contents")
                 .getObject("twoColumnBrowseResultsRenderer")
                 .getArray("tabs");
 
         JsonObject foundTab = null;
-        for (final Object tab : tabs) {
-            final JsonObject tabRenderer = getTabRenderer((JsonObject) tab);
+        for (int i = 0; i < tabs.size(); i++) {
+            final JsonObject tab = tabs.getObject(i);
+            final JsonObject tabRenderer = getTabRenderer(tab);
             if (tabRenderer == null) {
                 continue;
             }
@@ -402,7 +453,14 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
             final String tabUrl = tabRenderer.getObject("endpoint")
                     .getObject("commandMetadata").getObject("webCommandMetadata")
                     .getString("url");
-            if (tabUrl != null && normalizeTabUrl(tabUrl).endsWith(urlSuffix)) {
+            // The expanded search tab can carry results without webCommandMetadata.
+            // Do not pick a selected Home or Videos tab when search is unavailable.
+            if (search && !tabRenderer.has("content")) {
+                continue;
+            }
+            final boolean searchTab = search && (tab.has("expandableTabRenderer")
+                    || "search".equals(tabRenderer.getString("tabIdentifier")));
+            if (searchTab || (tabUrl != null && normalizeTabUrl(tabUrl).endsWith(urlSuffix))) {
                 foundTab = tabRenderer;
                 break;
             }
@@ -417,7 +475,7 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
         final JsonArray tabContents = foundTab.getObject("content").getObject("sectionListRenderer")
                 .getArray("contents").getObject(0)
                 .getObject("itemSectionRenderer").getArray("contents");
-        if (tabContents.size() == 1 && tabContents.getObject(0).has("messageRenderer")) {
+        if (!search && tabContents.size() == 1 && tabContents.getObject(0).has("messageRenderer")) {
             return null;
         }
 
@@ -563,6 +621,12 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
         } else if (item.has("itemSectionRenderer")) {
             return collectItemsFrom(collector, item.getObject("itemSectionRenderer")
                     .getArray("contents"), channelIds);
+        } else if (item.has("gridRenderer")) {
+            return collectItemsFrom(collector, item.getObject("gridRenderer")
+                    .getArray("items"), channelIds);
+        } else if (item.has("richGridRenderer")) {
+            return collectItemsFrom(collector, item.getObject("richGridRenderer")
+                    .getArray("contents"), channelIds);
         } else if (item.has("horizontalListRenderer")) {
             return collectItemsFrom(collector, item.getObject("horizontalListRenderer")
                     .getArray("items"), channelIds);
@@ -680,6 +744,9 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
         final JsonObject continuationEndpoint = continuations.getObject("continuationEndpoint");
         final String continuation = continuationEndpoint.getObject("continuationCommand")
                 .getString("token");
+        if (isNullOrEmpty(continuation)) {
+            return null;
+        }
 
         final byte[] body = JsonWriter.string(prepareDesktopJsonBuilder(getExtractorLocalization(),
                         getExtractorContentCountry())
