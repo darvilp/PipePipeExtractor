@@ -7,6 +7,7 @@ import org.schabi.newpipe.extractor.*;
 import org.schabi.newpipe.extractor.channel.ChannelTabExtractor;
 import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Response;
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.linkhandler.ChannelTabs;
@@ -180,13 +181,19 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
         // Limit a search miss to one extra request, never a full channel crawl.
         final PlaylistExtractor uploads = getService().getPlaylistExtractor(
                 "UU" + channelId.substring(2), Collections.emptyList(), null);
-        uploads.fetchPage();
+        try {
+            uploads.fetchPage();
+        } catch (final ContentNotAvailableException absentUploads) {
+            // A featured-only channel can exist without a public uploads playlist.
+            return;
+        }
         final List<InfoItem> matches = new ArrayList<>();
         for (final StreamInfoItem item : uploads.getInitialPage().getItems()) {
             if (!isNullOrEmpty(item.getUploaderId()) && !channelId.equals(item.getUploaderId())) {
                 continue;
             }
-            if (!item.getName().toLowerCase(Locale.ROOT).contains(query)) {
+            if (isNullOrEmpty(item.getName())
+                    || !item.getName().toLowerCase(Locale.ROOT).contains(query)) {
                 continue;
             }
             // Playlist rows sometimes omit the byline. Keep channel block rules effective.

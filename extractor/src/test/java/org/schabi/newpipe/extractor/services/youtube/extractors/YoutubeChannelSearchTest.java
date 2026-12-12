@@ -234,6 +234,21 @@ class YoutubeChannelSearchTest {
     }
 
     @Test
+    void aChannelWithoutAnUploadsPlaylistCanHaveNoSearchMatches() throws Exception {
+        responses.add(searchTab(SEARCH_ENDPOINT, MESSAGE));
+        responses.add("""
+                {"alerts":[{"alertRenderer":{"type":"ERROR",
+                  "text":{"simpleText":"The playlist does not exist."}}}]}
+                """);
+        final var service = ServiceList.YouTube;
+        final var handler = service.getChannelTabLHFactory().fromUrl(CHANNEL + "/search?query=absent");
+        final var result = ChannelTabInfo.getInfo(service, handler);
+        assertTrue(result.getRelatedItems().isEmpty());
+        assertTrue(result.getErrors().isEmpty(), result.getErrors().toString());
+        assertEquals(2, requests.size());
+    }
+
+    @Test
     void topicShelvesKeepTheirOwnUploadersAndOnlyStreamsEnterTheQueue() throws Exception {
         final String cards = """
                 {"richItemRenderer":{"content":{"lockupViewModel":{
