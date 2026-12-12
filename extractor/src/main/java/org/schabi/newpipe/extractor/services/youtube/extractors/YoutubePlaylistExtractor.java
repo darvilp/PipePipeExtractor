@@ -132,7 +132,7 @@ public class YoutubePlaylistExtractor extends PlaylistExtractor {
         // OLAK5uy_ identifies YouTube's generated album playlists.
         return name != null && getId().startsWith("OLAK5uy_")
                 ? ZULU_ALBUM_LABEL.matcher(name).replaceFirst("Album")
-                : name;
+                : YoutubeParsingHelper.normalizeYoutubePlaylistTitle(getId(), name);
     }
 
     @Nonnull

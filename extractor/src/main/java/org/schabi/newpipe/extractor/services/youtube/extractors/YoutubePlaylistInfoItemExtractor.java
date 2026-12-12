@@ -13,6 +13,7 @@ import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getChannelIdFromTextObject;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getChannelUrlFromTextObject;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubePlaylistTitle;
 
 public class YoutubePlaylistInfoItemExtractor implements PlaylistInfoItemExtractor {
     private final JsonObject playlistInfoItem;
@@ -40,7 +41,8 @@ public class YoutubePlaylistInfoItemExtractor implements PlaylistInfoItemExtract
     @Override
     public String getName() throws ParsingException {
         try {
-            return getTextFromObject(playlistInfoItem.getObject("title"));
+            return normalizeYoutubePlaylistTitle(playlistInfoItem.getString("playlistId"),
+                    getTextFromObject(playlistInfoItem.getObject("title")));
         } catch (final Exception e) {
             throw new ParsingException("Could not get name", e);
         }

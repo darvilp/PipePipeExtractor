@@ -13,13 +13,13 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.List;
 
-import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubeMixTitle;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.extractPlaylistTypeFromPlaylistId;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getChannelIdFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getImagesFromThumbnailsArray;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.hasArtistOrVerifiedIconBadgeAttachment;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubePlaylistTitle;
 
 public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfoItemExtractor {
 
@@ -31,6 +31,8 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
     private final JsonObject lockupMetadataViewModel;
     @Nonnull
     private final JsonObject firstMetadataRow;
+    @Nullable
+    private final String playlistId;
     @Nonnull
     private PlaylistInfo.PlaylistType playlistType;
 
@@ -60,8 +62,9 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
                 .getArray("metadataRows")
                 .getObject(0);
 
+        this.playlistId = getPlaylistId();
         try {
-            this.playlistType = extractPlaylistTypeFromPlaylistId(getPlaylistId());
+            this.playlistType = extractPlaylistTypeFromPlaylistId(playlistId);
         } catch (final ParsingException e) {
             // If we cannot extract the playlist type, fall back to the normal one
             this.playlistType = PlaylistInfo.PlaylistType.NORMAL;
@@ -190,8 +193,7 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
             throw new ParsingException("Missing playlist name");
         }
 
-        return playlistType == PlaylistInfo.PlaylistType.NORMAL
-                ? name : normalizeYoutubeMixTitle(name);
+        return normalizeYoutubePlaylistTitle(playlistId, name);
     }
 
     @Override
@@ -200,9 +202,9 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
         // are not viewable in playlist pages
         // Use directly getUrlFromNavigationEndpoint in this case, which returns the watch URL with
         // the mix playlist
-        if (playlistType == PlaylistInfo.PlaylistType.NORMAL) {
+        if (playlistType == PlaylistInfo.PlaylistType.NORMAL && !Utils.isNullOrEmpty(playlistId)) {
             try {
-                return YoutubePlaylistLinkHandlerFactory.getInstance().getUrl(getPlaylistId());
+                return YoutubePlaylistLinkHandlerFactory.getInstance().getUrl(playlistId);
             } catch (final Exception ignored) {
             }
         }
@@ -229,17 +231,14 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
         return playlistType;
     }
 
-    private String getPlaylistId() throws ParsingException {
+    @Nullable
+    private String getPlaylistId() {
         String id = lockupViewModel.getString("contentId");
         if (Utils.isNullOrEmpty(id)) {
             id = lockupViewModel.getObject("rendererContext")
                     .getObject("commandContext")
                     .getObject("watchEndpoint")
                     .getString("playlistId");
-        }
-
-        if (Utils.isNullOrEmpty(id)) {
-            throw new ParsingException("Could not get playlist ID");
         }
 
         return id;

@@ -1,9 +1,9 @@
 package org.schabi.newpipe.extractor.services.youtube.extractors;
 
-import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubeMixTitle;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.extractPlaylistTypeFromPlaylistUrl;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getThumbnailUrlFromInfoItem;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubePlaylistTitleFromUrl;
 import static org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty;
 
 import com.grack.nanojson.JsonObject;
@@ -32,8 +32,7 @@ public class YoutubeMixOrPlaylistInfoItemExtractor implements PlaylistInfoItemEx
             throw new ParsingException("Could not get name");
         }
 
-        return getPlaylistType() == PlaylistInfo.PlaylistType.NORMAL
-                ? name : normalizeYoutubeMixTitle(name);
+        return normalizeYoutubePlaylistTitleFromUrl(getUrl(), name);
     }
 
     @Override

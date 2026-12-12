@@ -16,6 +16,7 @@ import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getImagesFromThumbnailsArray;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubeChannelName;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubePlaylistTitle;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS;
 import static org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty;
@@ -55,14 +56,14 @@ public class YoutubeMusicAlbumOrPlaylistInfoItemExtractor implements PlaylistInf
                 .getObject("text"));
 
         if (!isNullOrEmpty(name)) {
-            return name;
+            return normalizeYoutubePlaylistTitle(getPlaylistId(), name);
         }
 
         throw new ParsingException("Could not get name");
     }
 
-    @Override
-    public String getUrl() throws ParsingException {
+    @Nullable
+    private String getPlaylistId() {
         String playlistId = albumOrPlaylistInfoItem.getObject("menu")
                 .getObject("menuRenderer")
                 .getArray("items")
@@ -83,6 +84,12 @@ public class YoutubeMusicAlbumOrPlaylistInfoItemExtractor implements PlaylistInf
                     .getString("playlistId");
         }
 
+        return playlistId;
+    }
+
+    @Override
+    public String getUrl() throws ParsingException {
+        final String playlistId = getPlaylistId();
         if (!isNullOrEmpty(playlistId)) {
             return "https://music.youtube.com/playlist?list=" + playlistId;
         }

@@ -398,6 +398,8 @@ YoutubeParsingHelper {
     }
 
     private static final Pattern ZULU_MIX_LABEL = Pattern.compile("^Imiksi(?=$|[\\p{Z}\\s]*[-–—•·])");
+    private static final Pattern ZULU_FAVORITES_LABEL = Pattern.compile(
+            "^Izintandokazi(?=$|[\\p{Z}\\s]*[-–—•·])", Pattern.CASE_INSENSITIVE);
 
     private static final String ZULU_TOPIC_SUFFIX = " - Isihloko";
 
@@ -409,10 +411,42 @@ YoutubeParsingHelper {
                 : name;
     }
 
-    /** Normalizes YouTube's generated Mix label while preserving the separator and subject. */
+    /** Also works for previously saved YouTube bookmarks without re-fetching their metadata. */
+    @Nullable
+    public static String normalizeYoutubePlaylistTitleFromUrl(@Nullable final String url,
+                                                              @Nullable final String title) {
+        if (url == null || title == null || (!ZULU_MIX_LABEL.matcher(title).find()
+                && !ZULU_FAVORITES_LABEL.matcher(title).find())) {
+            return title;
+        }
+        try {
+            return normalizeYoutubePlaylistTitle(extractPlaylistIdFromPlaylistUrl(url), title);
+        } catch (final ParsingException ignored) {
+            return title;
+        }
+    }
+
+    /** Only translate generated Mix (RD) and Favorites (FL) labels, never creator titles. */
+    @Nullable
+    public static String normalizeYoutubePlaylistTitle(@Nullable final String id,
+                                                       @Nullable final String title) {
+        if (id == null || title == null) {
+            return title;
+        }
+        if (isYoutubeMixId(id)) {
+            return normalizeYoutubeMixTitle(title);
+        }
+        return id.startsWith("FL")
+                ? ZULU_FAVORITES_LABEL.matcher(title).replaceFirst("Favorites") : title;
+    }
+
     @Nullable
     public static String normalizeYoutubeMixTitle(@Nullable final String title) {
-        return title == null ? null : ZULU_MIX_LABEL.matcher(title).replaceFirst("Mix");
+        if (title == null) {
+            return null;
+        }
+        final String mix = ZULU_MIX_LABEL.matcher(title).replaceFirst("Mix");
+        return ZULU_FAVORITES_LABEL.matcher(mix).replaceFirst("Favorites");
     }
 
     /**
@@ -558,11 +592,16 @@ YoutubeParsingHelper {
      */
     public static PlaylistInfo.PlaylistType extractPlaylistTypeFromPlaylistUrl(
             final String playlistUrl) throws ParsingException {
+        return extractPlaylistTypeFromPlaylistId(extractPlaylistIdFromPlaylistUrl(playlistUrl));
+    }
+
+    @Nullable
+    private static String extractPlaylistIdFromPlaylistUrl(final String playlistUrl)
+            throws ParsingException {
         try {
-            return extractPlaylistTypeFromPlaylistId(
-                    Utils.getQueryValue(Utils.stringToURL(playlistUrl), "list"));
+            return Utils.getQueryValue(Utils.stringToURL(playlistUrl), "list");
         } catch (final MalformedURLException e) {
-            throw new ParsingException("Could not extract playlist type from malformed url", e);
+            throw new ParsingException("Could not extract playlist ID from malformed url", e);
         }
     }
 

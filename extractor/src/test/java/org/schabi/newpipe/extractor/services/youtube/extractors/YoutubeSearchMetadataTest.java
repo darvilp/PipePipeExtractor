@@ -26,6 +26,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS;
+import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_SONGS;
 
 class YoutubeSearchMetadataTest {
@@ -136,6 +137,39 @@ class YoutubeSearchMetadataTest {
         assertEquals("Mix • Eurodance", results.get(0).getName());
         assertEquals("YouTube", ((PlaylistInfoItem) results.get(0)).getUploaderName());
         assertEquals("Imiksi • My own playlist", results.get(1).getName());
+    }
+
+    @Test
+    void favoritesIsTranslatedOnlyForGeneratedYoutubeLabels() throws Exception {
+        final List<InfoItem> results = search(
+                lockup("FLfixture123", "Izintandokazi") + ","
+                        + lockup("RDeXamp1e0001", "izintandokazi • Cartoons") + ","
+                        + lockup("PLfixture123", "Izintandokazi"));
+        assertEquals("Favorites", results.get(0).getName());
+        assertEquals("Favorites • Cartoons", results.get(1).getName());
+        assertEquals("Izintandokazi", results.get(2).getName());
+        assertEquals("Favorites", playlistName("FLfixture123", "Izintandokazi", true));
+        assertEquals("Izintandokazi", playlistName("PLfixture123", "Izintandokazi", false));
+        assertEquals("Izintandokazi Zami", playlistName("FLfixture123", "Izintandokazi Zami", false));
+        assertEquals("Izintandokazi", playlistName("OLAK5uy_fixture", "Izintandokazi", false));
+    }
+
+    @Test
+    void favoritesTitleIsConsistentAcrossPlaylistCards() throws Exception {
+        final JsonObject renderer = JsonParser.object().from("""
+                {"playlistId": "FLfixture123", "title": {"simpleText": "Izintandokazi"}}
+                """);
+        assertEquals("Favorites", new YoutubePlaylistInfoItemExtractor(renderer).getName());
+        assertEquals("Favorites", new YoutubeMixOrPlaylistInfoItemExtractor(renderer).getName());
+        final JsonObject item = JsonParser.object().from("""
+                {"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{
+                  "text":{"simpleText":"Izintandokazi"}}}],
+                 "overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{
+                  "playNavigationEndpoint":{"watchPlaylistEndpoint":{"playlistId":"FLfixture123"}}
+                 }}}}}
+                """);
+        assertEquals("Favorites", new YoutubeMusicAlbumOrPlaylistInfoItemExtractor(
+                item, JsonParser.array().from("[]"), MUSIC_PLAYLISTS).getName());
     }
 
     @Test
