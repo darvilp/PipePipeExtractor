@@ -674,6 +674,7 @@ public class YoutubeChannelTabExtractor extends ChannelTabExtractor {
                                              @Nonnull final List<String> channelIds) {
         final String contentType = lockupViewModel.getString("contentType");
         if ("LOCKUP_CONTENT_TYPE_PLAYLIST".equals(contentType)
+                || "LOCKUP_CONTENT_TYPE_ALBUM".equals(contentType)
                 || "LOCKUP_CONTENT_TYPE_PODCAST".equals(contentType)
                 || "LOCKUP_CONTENT_TYPE_SHOW".equals(contentType)) {
             String channelName;

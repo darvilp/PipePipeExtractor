@@ -392,6 +392,30 @@ class YoutubeChannelSearchTest {
     }
 
     @Test
+    void releasesKeepAlbumAndPlaylistCardsInChannelOrder() throws Exception {
+        responses.add(tabs("""
+                {"tabRenderer":{"endpoint":{"commandMetadata":{"webCommandMetadata":{
+                  "url":"/@example/releases"}}},"content":{"richGridRenderer":{"contents":[
+                  {"richItemRenderer":{"content":{"lockupViewModel":{
+                    "contentType":"LOCKUP_CONTENT_TYPE_ALBUM","contentId":"OLAK5uy_example1",
+                    "metadata":{"lockupMetadataViewModel":{"title":{"content":"Greatest Toons"}}}
+                  }}}},
+                  {"richItemRenderer":{"content":{"lockupViewModel":{
+                    "contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST","contentId":"OLAK5uy_example2",
+                    "metadata":{"lockupMetadataViewModel":{"title":{"content":"Toontastic"}}}
+                  }}}}
+                ]}}}}
+                """));
+        final var service = ServiceList.YouTube;
+        final var tab = service.getChannelTabLHFactory().fromUrl(CHANNEL + "/releases");
+        final var releases = ChannelTabInfo.getInfo(service, tab).getRelatedItems();
+        assertEquals(List.of("Greatest Toons", "Toontastic"),
+                releases.stream().map(InfoItem::getName).toList());
+        assertTrue(releases.stream().allMatch(PlaylistInfoItem.class::isInstance));
+        assertEquals(1, requests.size());
+    }
+
+    @Test
     void standardVideoTabTakesPriorityOverHome() throws Exception {
         responses.add(tabs(featuredPlaylists() + """
                 ,{"tabRenderer":{"endpoint":{"commandMetadata":{"webCommandMetadata":{
