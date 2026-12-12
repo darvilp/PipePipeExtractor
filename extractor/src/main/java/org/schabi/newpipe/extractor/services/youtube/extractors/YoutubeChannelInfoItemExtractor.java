@@ -36,9 +36,6 @@ import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
  */
 
 public class YoutubeChannelInfoItemExtractor implements ChannelInfoItemExtractor {
-    private static final String TOPIC_SUFFIX = " - Topic";
-    private static final String ZULU_TOPIC_SUFFIX = " - Isihloko";
-
     private final JsonObject channelInfoItem;
     /**
      * New layout:
@@ -92,11 +89,7 @@ public class YoutubeChannelInfoItemExtractor implements ChannelInfoItemExtractor
             if (Utils.isNullOrEmpty(name)) {
                 throw new ParsingException("Missing channel name");
             }
-            if (name.endsWith(ZULU_TOPIC_SUFFIX)) {
-                return name.substring(0, name.length() - ZULU_TOPIC_SUFFIX.length())
-                        + TOPIC_SUFFIX;
-            }
-            return name;
+            return YoutubeParsingHelper.normalizeYoutubeChannelName(name);
         } catch (final Exception e) {
             throw new ParsingException("Could not get name", e);
         }

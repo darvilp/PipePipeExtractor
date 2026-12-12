@@ -25,6 +25,8 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS;
+import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_SONGS;
 
 class YoutubeSearchMetadataTest {
     private Downloader previousDownloader;
@@ -60,6 +62,25 @@ class YoutubeSearchMetadataTest {
         final YoutubeSearchSortFilter filter = new YoutubeSearchSortFilter();
         final String encoded = filter.encodeSp(null, null, TypeFilter.channel, null, null, null);
         assertEquals((long) TypeFilter.channel.getValue(), filter.decodeSp(encoded).filter.type);
+    }
+
+    @Test
+    void musicTranslatesTopicLabelsOnlyOnArtistNames() throws Exception {
+        final JsonObject item = JsonParser.object().from("""
+                {"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{
+                    "text":{"simpleText":"Cartoons - Isihloko"}}}]}
+                """);
+        final var details = JsonParser.array().from("""
+                [{"text":"Cartoons - Isihloko"},{"text":" • "},{"text":"Cartoons - Isihloko"}]
+                """);
+        final var artist = new YoutubeMusicArtistInfoItemExtractor(item);
+        final var song = new YoutubeMusicSongOrVideoInfoItemExtractor(item, details, MUSIC_SONGS);
+        final var album = new YoutubeMusicAlbumOrPlaylistInfoItemExtractor(item, details, MUSIC_ALBUMS);
+        assertEquals("Cartoons - Topic", artist.getName());
+        assertEquals("Cartoons - Topic", song.getUploaderName());
+        assertEquals("Cartoons - Topic", album.getUploaderName());
+        assertEquals("Cartoons - Isihloko", song.getName());
+        assertEquals("Cartoons - Isihloko", album.getName());
     }
 
     @Test

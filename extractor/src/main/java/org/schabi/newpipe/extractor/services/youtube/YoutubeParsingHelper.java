@@ -399,6 +399,16 @@ YoutubeParsingHelper {
 
     private static final Pattern ZULU_MIX_LABEL = Pattern.compile("^Imiksi(?=$|[\\p{Z}\\s]*[-–—•·])");
 
+    private static final String ZULU_TOPIC_SUFFIX = " - Isihloko";
+
+    /** Translates only the generated Topic channel suffix returned by YouTube in Zulu. */
+    @Nonnull
+    public static String normalizeYoutubeChannelName(@Nonnull final String name) {
+        return name.endsWith(ZULU_TOPIC_SUFFIX)
+                ? name.substring(0, name.length() - ZULU_TOPIC_SUFFIX.length()) + " - Topic"
+                : name;
+    }
+
     /** Normalizes YouTube's generated Mix label while preserving the separator and subject. */
     @Nullable
     public static String normalizeYoutubeMixTitle(@Nullable final String title) {

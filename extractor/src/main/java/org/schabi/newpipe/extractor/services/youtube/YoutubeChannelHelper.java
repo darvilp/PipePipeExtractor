@@ -494,22 +494,18 @@ public final class YoutubeChannelHelper {
                                         @Nonnull final JsonObject jsonResponse,
                                         @Nullable final JsonObject channelAgeGateRenderer)
             throws ParsingException {
+        final String title = channelAgeGateRenderer == null
+                ? jsonResponse.getObject("metadata").getObject("channelMetadataRenderer")
+                        .getString(TITLE)
+                : channelAgeGateRenderer.getString("channelTitle");
+        if (!isNullOrEmpty(title)) {
+            return YoutubeParsingHelper.normalizeYoutubeChannelName(title);
+        }
         if (channelAgeGateRenderer != null) {
-            final String title = channelAgeGateRenderer.getString("channelTitle");
-            if (isNullOrEmpty(title)) {
-                throw new ParsingException("Could not get channel name");
-            }
-            return title;
+            throw new ParsingException("Could not get channel name");
         }
 
-        final String metadataRendererTitle = jsonResponse.getObject("metadata")
-                .getObject("channelMetadataRenderer")
-                .getString(TITLE);
-        if (!isNullOrEmpty(metadataRendererTitle)) {
-            return metadataRendererTitle;
-        }
-
-        return channelHeader.map(header -> {
+        final String fallbackTitle = channelHeader.map(header -> {
                     final JsonObject channelJson = header.json;
                     switch (header.headerType) {
                         case PAGE:
@@ -531,20 +527,9 @@ public final class YoutubeChannelHelper {
                             return channelJson.getString(TITLE);
                     }
                 })
-                .orElseGet(() -> {
-                    JsonObject microformatDataRenderer = jsonResponse.getObject("microformat")
-                            .getObject("microformatDataRenderer");
-                    if (microformatDataRenderer != null) {
-                        try {
-                            return Optional.ofNullable(microformatDataRenderer.getString(TITLE))
-                                    .orElseThrow(() -> new ParsingException("Could not get channel name"));
-                        } catch (ParsingException e) {
-
-                        }
-                    }
-                    return "Unknown";
-                });
-
+                .orElseGet(() -> jsonResponse.getObject("microformat")
+                        .getObject("microformatDataRenderer").getString(TITLE, "Unknown"));
+        return YoutubeParsingHelper.normalizeYoutubeChannelName(fallbackTitle);
     }
 
     @Nullable

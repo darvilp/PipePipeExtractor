@@ -16,8 +16,10 @@ import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Request;
 import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
+import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.linkhandler.ChannelTabs;
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeChannelHelper;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 
 import java.lang.reflect.Field;
@@ -30,6 +32,7 @@ import java.util.Set;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class YoutubeChannelSearchTest {
@@ -317,6 +320,55 @@ class YoutubeChannelSearchTest {
                     }}}]}}
                 ]}}}}
                 """;
+    }
+
+    @Test
+    void cartoonsTopicChannelKeepsItsSearchLabelWhenOpened() throws Exception {
+        final String id = "UCVUqQBZtiy34_iN0040XUkA";
+        responses.add("""
+                {"metadata":{"channelMetadataRenderer":{"title":"Cartoons - Isihloko","externalId":"%s"}},
+                 "contents":{"twoColumnBrowseResultsRenderer":{"tabs":[%s]}}}
+                """.formatted(id, featuredPlaylists()));
+        final ChannelInfo info = ChannelInfo.getInfo(ServiceList.YouTube,
+                "https://www.youtube.com/channel/" + id);
+        assertEquals("Cartoons - Topic", info.getName());
+        assertEquals(id, info.getId());
+        assertEquals("A collection", info.getFeaturedItems().get(0).getName());
+        assertEquals(1, requests.size());
+    }
+
+    @Test
+    void topicLabelsAreConsistentAcrossChannelHeaderFallbacks() throws Exception {
+        for (final String json : List.of(
+                """
+                {"header":{"pageHeaderRenderer":{"pageTitle":"Cartoons - Isihloko"}}}
+                """,
+                """
+                {"header":{"c4TabbedHeaderRenderer":{"title":"Cartoons - Isihloko"}}}
+                """,
+                """
+                {"microformat":{"microformatDataRenderer":{"title":"Cartoons - Isihloko"}}}
+                """)) {
+            final var response = JsonParser.object().from(json);
+            assertEquals("Cartoons - Topic", YoutubeChannelHelper.getChannelName(
+                    YoutubeChannelHelper.getChannelHeader(response), response, null));
+        }
+    }
+
+    @Test
+    void ageGateTitleTakesPrecedenceAndRequiresAChannelName() throws Exception {
+        final var response = JsonParser.object().from("""
+                {"metadata":{"channelMetadataRenderer":{"title":"Other"}}}
+                """);
+        final var header = YoutubeChannelHelper.getChannelHeader(response);
+        final var gate = JsonParser.object().from("""
+                {"channelTitle":"Cartoons - Isihloko"}
+                """);
+        assertEquals("Cartoons - Topic", YoutubeChannelHelper.getChannelName(header, response, gate));
+        assertThrows(ParsingException.class, () ->
+                YoutubeChannelHelper.getChannelName(header, response, new JsonObject()));
+        assertEquals("Other", YoutubeChannelHelper.getChannelName(header, response, null));
+        assertEquals("Unknown", YoutubeChannelHelper.getChannelName(header, new JsonObject(), null));
     }
 
     @Test

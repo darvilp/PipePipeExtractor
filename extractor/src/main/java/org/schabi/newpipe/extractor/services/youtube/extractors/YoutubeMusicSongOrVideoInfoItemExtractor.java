@@ -79,7 +79,7 @@ public class YoutubeMusicSongOrVideoInfoItemExtractor implements StreamInfoItemE
     public String getUploaderName() throws ParsingException {
         final String name = descriptionElements.getObject(0).getString("text");
         if (!isNullOrEmpty(name)) {
-            return name;
+            return YoutubeParsingHelper.normalizeYoutubeChannelName(name);
         }
         throw new ParsingException("Could not get uploader name");
     }

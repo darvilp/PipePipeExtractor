@@ -14,6 +14,7 @@ import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getImagesFromThumbnailsArray;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubeChannelName;
 import static org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty;
 
 public class YoutubeMusicArtistInfoItemExtractor implements ChannelInfoItemExtractor {
@@ -44,7 +45,7 @@ public class YoutubeMusicArtistInfoItemExtractor implements ChannelInfoItemExtra
                 .getObject("musicResponsiveListItemFlexColumnRenderer")
                 .getObject("text"));
         if (!isNullOrEmpty(name)) {
-            return name;
+            return normalizeYoutubeChannelName(name);
         }
         throw new ParsingException("Could not get name");
     }
