@@ -4,6 +4,8 @@ import com.grack.nanojson.JsonArray;
 import com.grack.nanojson.JsonObject;
 import com.grack.nanojson.JsonWriter;
 import org.schabi.newpipe.extractor.Image;
+import org.schabi.newpipe.extractor.InfoItem;
+import org.schabi.newpipe.extractor.MultiInfoItemsCollector;
 import org.schabi.newpipe.extractor.Page;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.StreamingService;
@@ -62,6 +64,7 @@ import static org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty;
 public class YoutubeChannelExtractor extends ChannelExtractor {
     private JsonObject jsonResponse;
     private JsonObject videoTab;
+    private InfoItemsPage<InfoItem> featuredPage;
     private List<ListLinkHandler> tabs;
 
     /**
@@ -450,6 +453,12 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
 
     @Nonnull
     @Override
+    public List<InfoItem> getFeaturedItems() {
+        return featuredPage == null ? emptyList() : featuredPage.getItems();
+    }
+
+    @Nonnull
+    @Override
     public List<ListLinkHandler> getTabs() throws ParsingException {
         getVideoTab();
         return tabs;
@@ -471,12 +480,21 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
 
         Page nextPage = null;
 
-        if (getVideoTab() != null) {
+        final JsonObject videos = getVideoTab();
+        if (featuredPage != null) {
+            // Keep the channel queue stream-only even when the page includes albums and mixes.
+            final List<StreamInfoItem> streams = featuredPage.getItems().stream()
+                    .filter(StreamInfoItem.class::isInstance).map(StreamInfoItem.class::cast)
+                    .collect(Collectors.toList());
+            return new InfoItemsPage<>(streams, null, featuredPage.getErrors(),
+                    featuredPage.getFilteredCount());
+        }
+        if (videos != null) {
             final List<String> channelIds = new ArrayList<>();
             channelIds.add(getName());
             channelIds.add(getUrl());
 
-            final JsonObject tabContent = getVideoTab().getObject("content");
+            final JsonObject tabContent = videos.getObject("content");
 
             JsonArray items = tabContent
                     .getObject("sectionListRenderer")
@@ -655,7 +673,7 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
 
     @Nullable
     private JsonObject getVideoTab() throws ParsingException {
-        if (this.videoTab != null) {
+        if (videoTab != null || featuredPage != null) {
             return this.videoTab;
         }
 
@@ -664,6 +682,7 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
                 .getArray("tabs");
 
         JsonObject foundVideoTab = null;
+        JsonObject home = null;
         tabs = new ArrayList<>();
 
         final Consumer<String> addTab = tab -> {
@@ -681,10 +700,12 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
                 final String tabUrl = tabRenderer.getObject("endpoint")
                         .getObject("commandMetadata").getObject("webCommandMetadata")
                         .getString("url");
+                final String suffix = tabUrl == null ? "" : normalizeTabSuffix(tabUrl);
+                if (tabRenderer.has(CONTENT) && isHomeTab(tabRenderer, suffix)) {
+                    home = tabRenderer.getObject(CONTENT);
+                }
                 if (tabUrl != null) {
-                    final String urlSuffix = normalizeTabSuffix(tabUrl);
-
-                    switch (urlSuffix) {
+                    switch (suffix) {
                         case "videos":
                             addTab.accept(ChannelTabs.VIDEOS);
                             foundVideoTab = tabRenderer;
@@ -716,10 +737,12 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
         }
 
         if (foundVideoTab == null) {
-            if (tabs.isEmpty()) {
+            if (home != null && channelAgeGateRenderer == null) {
+                featuredPage = extractFeaturedItems(home);
+            }
+            if (tabs.isEmpty() && featuredPage == null) {
                 throw new ContentNotSupportedException("This channel has no supported tabs");
             }
-
             return null;
         }
 
@@ -737,6 +760,30 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
 
         this.videoTab = foundVideoTab;
         return foundVideoTab;
+    }
+
+    private boolean isHomeTab(final JsonObject tab, final String suffix) {
+        if ("featured".equals(suffix) || "featured".equals(tab.getString("tabIdentifier"))) {
+            return true;
+        }
+        // Some selected Home tabs link to the channel root or have no endpoint at all.
+        return tab.getBoolean("selected")
+                && (suffix.isEmpty() || suffix.equals(channelId) || suffix.startsWith("@"));
+    }
+
+    // Topic channels can expose only Home. Keep each card's own uploader, since the
+    // featured videos and collections can come from several different channels.
+    @Nullable
+    private InfoItemsPage<InfoItem> extractFeaturedItems(final JsonObject home) {
+        final MultiInfoItemsCollector collector = new MultiInfoItemsCollector(getServiceId());
+        new YoutubeBrowseItems(collector, getTimeAgoParser()).collect(home);
+        if (collector.getItems().isEmpty()) {
+            return null;
+        }
+        if (getService().getFilterTypes().contains("channels")) {
+            collector.applyBlocking(getService().getFilterConfig());
+        }
+        return new InfoItemsPage<>(collector, null);
     }
 
     @Nonnull

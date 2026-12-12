@@ -1,6 +1,7 @@
 package org.schabi.newpipe.extractor.channel;
 
 import org.schabi.newpipe.extractor.Image;
+import org.schabi.newpipe.extractor.InfoItem;
 import org.schabi.newpipe.extractor.ListExtractor;
 import org.schabi.newpipe.extractor.StreamingService;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
@@ -90,6 +91,11 @@ public abstract class ChannelExtractor extends ListExtractor<StreamInfoItem> {
 
     public boolean isVerified() throws ParsingException {
         return false;
+    }
+
+    @Nonnull
+    public List<InfoItem> getFeaturedItems() {
+        return Collections.emptyList();
     }
 
     @Nonnull

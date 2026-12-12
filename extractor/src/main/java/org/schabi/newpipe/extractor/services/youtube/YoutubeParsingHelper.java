@@ -435,7 +435,12 @@ YoutubeParsingHelper {
      * @return Whether given id belongs to a YouTube Music Mix
      */
     public static boolean isYoutubeMusicMixId(@Nonnull final String playlistId) {
-        return playlistId.startsWith("RDAMVM") || playlistId.startsWith("RDCLAK");
+        return playlistId.startsWith("RDAMVM") || isYoutubeMusicStationId(playlistId);
+    }
+
+    /** A station has an opaque playlist ID. Only a watch endpoint can supply its first video. */
+    public static boolean isYoutubeMusicStationId(@Nonnull final String playlistId) {
+        return playlistId.startsWith("RDCLAK");
     }
 
     /**
@@ -460,11 +465,10 @@ YoutubeParsingHelper {
 
     /**
      * @param playlistId the playlist id to parse
-     * @return the {@link PlaylistInfo.PlaylistType} extracted from the playlistId (mix playlist
-     *         types included)
+     * @return the starting video ID encoded in the mix ID
      * @throws ParsingException if the playlistId is null or empty, if the playlistId is not a mix,
      *                          if it is a mix but it's not based on a specific stream (this is the
-     *                          case for channel or genre mixes)
+     *                          case for stations, channel or genre mixes)
      */
     @Nonnull
     public static String extractVideoIdFromMixId(final String playlistId)
@@ -474,6 +478,9 @@ YoutubeParsingHelper {
 
         } else if (isYoutubeMyMixId(playlistId)) {
             return playlistId.substring(4);
+
+        } else if (isYoutubeMusicStationId(playlistId)) {
+            throw new ParsingException("A station ID does not contain a video ID");
 
         } else if (isYoutubeMusicMixId(playlistId)) {
             return playlistId.substring(6);

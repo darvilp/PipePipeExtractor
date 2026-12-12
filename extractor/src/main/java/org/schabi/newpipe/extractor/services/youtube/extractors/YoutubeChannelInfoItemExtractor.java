@@ -66,6 +66,13 @@ public class YoutubeChannelInfoItemExtractor implements ChannelInfoItemExtractor
     public String getThumbnailUrl() throws ParsingException {
         try {
             JsonArray thumbnails = channelInfoItem.getObject("thumbnail").getArray("thumbnails");
+            if (thumbnails.isEmpty()) {
+                final JsonObject image = channelInfoItem.getObject("contentImage");
+                thumbnails = image.getObject("avatarViewModel").getObject("image").getArray("sources");
+                if (thumbnails.isEmpty()) {
+                    thumbnails = image.getObject("thumbnailViewModel").getObject("image").getArray("sources");
+                }
+            }
             final String url = thumbnails
                     .getObject(Math.max(0, thumbnails.size() - 2)).getString("url");
 
@@ -78,8 +85,14 @@ public class YoutubeChannelInfoItemExtractor implements ChannelInfoItemExtractor
     @Override
     public String getName() throws ParsingException {
         try {
-            final String name = getTextFromObject(channelInfoItem.getObject("title"));
-            if (name != null && name.endsWith(ZULU_TOPIC_SUFFIX)) {
+            final String name = channelInfoItem.has("title")
+                    ? getTextFromObject(channelInfoItem.getObject("title"))
+                    : channelInfoItem.getObject("metadata").getObject("lockupMetadataViewModel")
+                            .getObject("title").getString("content");
+            if (Utils.isNullOrEmpty(name)) {
+                throw new ParsingException("Missing channel name");
+            }
+            if (name.endsWith(ZULU_TOPIC_SUFFIX)) {
                 return name.substring(0, name.length() - ZULU_TOPIC_SUFFIX.length())
                         + TOPIC_SUFFIX;
             }
@@ -91,12 +104,11 @@ public class YoutubeChannelInfoItemExtractor implements ChannelInfoItemExtractor
 
     @Override
     public String getUrl() throws ParsingException {
-        try {
-            final String id = "channel/" + channelInfoItem.getString("channelId");
-            return YoutubeChannelLinkHandlerFactory.getInstance().getUrl(id);
-        } catch (final Exception e) {
-            throw new ParsingException("Could not get url", e);
+        final String id = getUploaderId();
+        if (Utils.isNullOrEmpty(id)) {
+            throw new ParsingException("Missing channel ID");
         }
+        return YoutubeChannelLinkHandlerFactory.getInstance().getUrl("channel/" + id);
     }
 
     @Override
@@ -147,7 +159,19 @@ public class YoutubeChannelInfoItemExtractor implements ChannelInfoItemExtractor
     @Nullable
     @Override
     public String getUploaderId() {
-        return channelInfoItem.getString("channelId");
+        final String channelId = channelInfoItem.getString("channelId");
+        if (!Utils.isNullOrEmpty(channelId)) {
+            return channelId;
+        }
+        final String id = channelInfoItem.getString("contentId");
+        if (!Utils.isNullOrEmpty(id) && id.startsWith("UC")) {
+            return id;
+        }
+        final JsonObject endpoint = channelInfoItem.has("navigationEndpoint")
+                ? channelInfoItem.getObject("navigationEndpoint")
+                : channelInfoItem.getObject("rendererContext").getObject("commandContext")
+                        .getObject("onTap").getObject("innertubeCommand");
+        return YoutubeParsingHelper.getChannelIdFromNavigationEndpoint(endpoint);
     }
 
     @Override

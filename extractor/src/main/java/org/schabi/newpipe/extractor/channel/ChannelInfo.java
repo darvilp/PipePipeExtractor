@@ -1,6 +1,7 @@
 package org.schabi.newpipe.extractor.channel;
 
 import org.schabi.newpipe.extractor.Image;
+import org.schabi.newpipe.extractor.InfoItem;
 import org.schabi.newpipe.extractor.ListExtractor.InfoItemsPage;
 import org.schabi.newpipe.extractor.ListInfo;
 import org.schabi.newpipe.extractor.NewPipe;
@@ -110,6 +111,7 @@ public class ChannelInfo extends ListInfo<StreamInfoItem> {
         final InfoItemsPage<StreamInfoItem> itemsPage =
                 ExtractorHelper.getItemsPageOrLogError(info, extractor);
         info.setRelatedItems(itemsPage.getItems());
+        info.featuredItems = extractor.getFeaturedItems();
         info.setNextPage(itemsPage.getNextPage());
 
         try {
@@ -177,9 +179,15 @@ public class ChannelInfo extends ListInfo<StreamInfoItem> {
     private String[] donationLinks;
     private boolean verified;
 
+    private List<InfoItem> featuredItems = Collections.emptyList();
     private List<ListLinkHandler> tabs = Collections.emptyList();
-
     private List<String> tags = Collections.emptyList();
+
+    /** Ordered cards on channels whose landing page mixes videos and collections. */
+    @Nonnull
+    public List<InfoItem> getFeaturedItems() {
+        return featuredItems;
+    }
 
     public String getParentChannelName() {
         return parentChannelName;

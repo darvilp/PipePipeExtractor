@@ -9,12 +9,15 @@ import org.junit.jupiter.api.Test;
 import org.schabi.newpipe.extractor.InfoItem;
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem;
 import org.schabi.newpipe.extractor.downloader.CancellableCall;
 import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Request;
 import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler;
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
+import org.schabi.newpipe.extractor.services.youtube.search.filter.YoutubeSearchSortFilter;
+import org.schabi.newpipe.extractor.services.youtube.search.filter.protobuf.TypeFilter;
 import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 
 import java.lang.reflect.Field;
@@ -50,6 +53,32 @@ class YoutubeSearchMetadataTest {
     private static void setDownloader(final Downloader downloader) {
         NewPipe.init(downloader, NewPipe.getPreferredLocalization(),
                 NewPipe.getPreferredContentCountry());
+    }
+
+    @Test
+    void channelSearchFilterSurvivesUrlEncoding() throws Exception {
+        final YoutubeSearchSortFilter filter = new YoutubeSearchSortFilter();
+        final String encoded = filter.encodeSp(null, null, TypeFilter.channel, null, null, null);
+        assertEquals((long) TypeFilter.channel.getValue(), filter.decodeSp(encoded).filter.type);
+    }
+
+    @Test
+    void channelCardsOpenTheSamePageWithOrWithoutATopicSuffix() throws Exception {
+        final List<InfoItem> results = search("""
+                {"channelRenderer":{"title":{"simpleText":"Group - Isihloko"},
+                  "navigationEndpoint":{"browseEndpoint":{"browseId":"UCabcdefghijklmnopqrstuv"}}}},
+                {"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_CHANNEL",
+                  "contentId":"UC0123456789abcdefghijkl",
+                  "contentImage":{"avatarViewModel":{"image":{"sources":[{"url":"https://example.org/art.jpg"}]}}},
+                  "metadata":{"lockupMetadataViewModel":{"title":{"content":"Soundscapes"}}}}}
+                """);
+        assertEquals(2, results.size());
+        assertEquals("Group - Topic", results.get(0).getName());
+        assertEquals("https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv", results.get(0).getUrl());
+        assertEquals("Soundscapes", results.get(1).getName());
+        assertEquals("UC0123456789abcdefghijkl", ((ChannelInfoItem) results.get(1)).getUploaderId());
+        assertEquals("https://www.youtube.com/channel/UC0123456789abcdefghijkl", results.get(1).getUrl());
+        assertEquals("https://example.org/art.jpg", results.get(1).getThumbnailUrl());
     }
 
     @Test

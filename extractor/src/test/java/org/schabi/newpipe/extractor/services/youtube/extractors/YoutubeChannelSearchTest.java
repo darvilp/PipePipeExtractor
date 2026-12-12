@@ -9,11 +9,15 @@ import org.schabi.newpipe.extractor.InfoItem;
 import org.schabi.newpipe.extractor.InfoItemsCollector.FilterConfig;
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.channel.ChannelInfo;
 import org.schabi.newpipe.extractor.channel.ChannelTabInfo;
 import org.schabi.newpipe.extractor.downloader.CancellableCall;
 import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Request;
 import org.schabi.newpipe.extractor.downloader.Response;
+import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
+import org.schabi.newpipe.extractor.linkhandler.ChannelTabs;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 
 import java.lang.reflect.Field;
@@ -41,6 +45,7 @@ class YoutubeChannelSearchTest {
             {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"more"}}}}
             """;
     private final Queue<String> responses = new ArrayDeque<>();
+    private String expectedEndpoint = "browse";
     private final List<JsonObject> requests = new ArrayList<>();
     private final Downloader previous = NewPipe.getDownloader();
     private Field version;
@@ -55,7 +60,8 @@ class YoutubeChannelSearchTest {
         setDownloader(new Downloader() {
             @Override
             public Response execute(final Request request) {
-                assertTrue(request.url().contains("/youtubei/v1/browse?"), request.url());
+                assertTrue(request.url().contains("/youtubei/v1/" + expectedEndpoint + "?"),
+                        request.url());
                 try {
                     requests.add(JsonParser.object().from(new String(request.dataToSend(), UTF_8)));
                 } catch (final Exception e) {
@@ -225,6 +231,128 @@ class YoutubeChannelSearchTest {
         responses.add(uploads());
         assertTrue(search("unmatched").isEmpty());
         assertEquals(2, requests.size());
+    }
+
+    @Test
+    void topicShelvesKeepTheirOwnUploadersAndOnlyStreamsEnterTheQueue() throws Exception {
+        final String cards = """
+                {"richItemRenderer":{"content":{"lockupViewModel":{
+                  "contentType":"LOCKUP_CONTENT_TYPE_STATION","contentId":"RDCLAK5uy_example",
+                  "metadata":{"lockupMetadataViewModel":{"title":{"content":"Radio"}}},
+                  "rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{
+                    "watchPlaylistEndpoint":{"playlistId":"RDCLAK5uy_example"}
+                  }}}}
+                }}}},
+                {"richItemRenderer":{"content":{"videoRenderer":{"videoId":"examPL00001",
+                    "title":{"simpleText":"From another creator"},
+                    "ownerText":{"runs":[{"text":"Creator","navigationEndpoint":{
+                      "browseEndpoint":{"browseId":"UCabcdefghijklmnopqrstuv"}}}]}
+                }}}}
+                """;
+        responses.add(tabs("""
+                {"tabRenderer":{"endpoint":{"commandMetadata":{"webCommandMetadata":{
+                  "url":"/channel/%s/featured"}}},"selected":true,
+                  "content":{"sectionListRenderer":{},"richGridRenderer":{"contents":[
+                    {"richSectionRenderer":{"content":{"richShelfRenderer":{"contents":[%s]}}}}
+                  ]}}}}
+                """.formatted(ID, cards)));
+        final ChannelInfo info = ChannelInfo.getInfo(ServiceList.YouTube, CHANNEL);
+        assertFalse(info.getErrors().stream().anyMatch(ContentNotSupportedException.class::isInstance));
+        assertEquals(List.of("Radio", "From another creator"),
+                info.getFeaturedItems().stream().map(InfoItem::getName).toList());
+        assertTrue(info.getFeaturedItems().get(0) instanceof PlaylistInfoItem);
+        assertEquals("https://www.youtube.com/playlist?list=RDCLAK5uy_example",
+                info.getFeaturedItems().get(0).getUrl());
+        assertEquals(1, info.getRelatedItems().size());
+        assertEquals("UCabcdefghijklmnopqrstuv", info.getRelatedItems().get(0).getUploaderId());
+        assertEquals(1, requests.size());
+    }
+
+    @Test
+    void stationRequestsUseOnlyThePlaylistUnlessYouTubeSuppliesAVideo() throws Exception {
+        expectedEndpoint = "next";
+        final String station = "RDCLAK5uy_n7qYFGNNJlUMlWstH9dZGGKsyzXcBuUm0";
+        final String video = "examPL00001";
+        final String response = """
+                {"contents":{"twoColumnWatchNextResults":{"playlist":{"playlist":{"playlistId":"%s"}}}},
+                 "currentVideoEndpoint":{"watchEndpoint":{"videoId":"%s"}}}
+                """.formatted(station, video);
+        responses.add(response);
+        final var playlist = ServiceList.YouTube.getPlaylistExtractor(
+                "https://www.youtube.com/playlist?list=" + station);
+        playlist.fetchPage();
+        assertEquals(station, requests.get(0).getString("playlistId"));
+        assertFalse(requests.get(0).has("videoId"));
+        assertEquals("https://i.ytimg.com/vi/" + video + "/hqdefault.jpg", playlist.getThumbnailUrl());
+
+        responses.add(response);
+        ServiceList.YouTube.getPlaylistExtractor(
+                "https://www.youtube.com/watch?v=" + video + "&list=" + station).fetchPage();
+        assertEquals(video, requests.get(1).getString("videoId"));
+        assertEquals(video, YoutubeParsingHelper.extractVideoIdFromMixId("RDAMVM" + video));
+    }
+
+    private static String featuredPlaylists() {
+        return """
+                {"tabRenderer":{"tabIdentifier":"featured","content":{"sectionListRenderer":{"contents":[
+                    {"itemSectionRenderer":{"contents":[{"shelfRenderer":{"content":{
+                        "horizontalListRenderer":{"items":[{"gridPlaylistRenderer":{
+                            "playlistId":"PLexample1234", "title":{"simpleText":"A collection"}
+                        }}]}
+                    }}}]}}
+                ]}}}}
+                """;
+    }
+
+    @Test
+    void legacyPlaylistOnlyPageDoesNotRequireVideosOrAMusicLabel() throws Exception {
+        responses.add(tabs(featuredPlaylists()));
+        final var info = ChannelInfo.getInfo(ServiceList.YouTube, CHANNEL);
+        assertTrue(info.getRelatedItems().isEmpty());
+        assertEquals(List.of("A collection"), info.getFeaturedItems().stream().map(InfoItem::getName).toList());
+        assertFalse(info.getErrors().stream().anyMatch(ContentNotSupportedException.class::isInstance));
+    }
+
+    @Test
+    void homeCanFillTheMissingVideosTabAlongsideReleases() throws Exception {
+        responses.add(tabs(featuredPlaylists() + """
+                ,{"tabRenderer":{"endpoint":{"commandMetadata":{"webCommandMetadata":{
+                    "url":"/@example/releases"}}}}}
+                """));
+        final var info = ChannelInfo.getInfo(ServiceList.YouTube, CHANNEL);
+        assertEquals("A collection", info.getFeaturedItems().get(0).getName());
+        assertEquals(ChannelTabs.ALBUMS, info.getTabs().get(0).getContentFilters().get(0).getName());
+    }
+
+    @Test
+    void standardVideoTabTakesPriorityOverHome() throws Exception {
+        responses.add(tabs(featuredPlaylists() + """
+                ,{"tabRenderer":{"endpoint":{"commandMetadata":{"webCommandMetadata":{
+                    "url":"/@example/videos"}}},"content":{"richGridRenderer":{"contents":[]}}}}
+                """));
+        final var info = ChannelInfo.getInfo(ServiceList.YouTube, CHANNEL);
+        assertTrue(info.getFeaturedItems().isEmpty());
+        assertEquals(ChannelTabs.VIDEOS, info.getTabs().get(0).getContentFilters().get(0).getName());
+    }
+
+    @Test
+    void filteringAllFeaturedCardsDoesNotTurnThePageIntoAnUnsupportedChannel() throws Exception {
+        final var service = ServiceList.YouTube;
+        final var types = service.getFilterTypes();
+        final var config = service.getFilterConfig();
+        try {
+            service.setFilterTypes(Set.of("channels"));
+            service.setFilterConfig(new FilterConfig(new ArrayList<>(List.of("collection")),
+                    new ArrayList<>(), false, false));
+            responses.add(tabs(featuredPlaylists()));
+            final var info = ChannelInfo.getInfo(service, CHANNEL);
+            assertEquals(1, info.getFilteredCount());
+            assertTrue(info.getFeaturedItems().isEmpty());
+            assertFalse(info.getErrors().stream().anyMatch(ContentNotSupportedException.class::isInstance));
+        } finally {
+            service.setFilterTypes(types);
+            service.setFilterConfig(config);
+        }
     }
 
     @Test

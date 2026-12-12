@@ -186,6 +186,9 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
     public String getName() throws ParsingException {
         final String name = lockupMetadataViewModel.getObject("title")
                 .getString("content");
+        if (Utils.isNullOrEmpty(name)) {
+            throw new ParsingException("Missing playlist name");
+        }
 
         return playlistType == PlaylistInfo.PlaylistType.NORMAL
                 ? name : normalizeYoutubeMixTitle(name);
@@ -204,10 +207,14 @@ public class YoutubeMixOrPlaylistLockupInfoItemExtractor implements PlaylistInfo
             }
         }
 
-        return getUrlFromNavigationEndpoint(lockupViewModel.getObject("rendererContext")
+        final String url = getUrlFromNavigationEndpoint(lockupViewModel.getObject("rendererContext")
                 .getObject("commandContext")
                 .getObject("onTap")
                 .getObject("innertubeCommand"));
+        if (Utils.isNullOrEmpty(url)) {
+            throw new ParsingException("Missing playlist URL");
+        }
+        return url;
     }
 
     @Override

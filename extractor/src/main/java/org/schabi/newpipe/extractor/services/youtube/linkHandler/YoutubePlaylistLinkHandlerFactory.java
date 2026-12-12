@@ -85,7 +85,7 @@ public final class YoutubePlaylistLinkHandlerFactory extends ListLinkHandlerFact
     /**
      * If it is a mix (auto-generated playlist) URL, return a {@link LinkHandler} where the URL is
      * like {@code https://youtube.com/watch?v=videoId&list=playlistId}
-     * <p>Otherwise use super</p>
+     * <p>Keep the playlist URL for stations with no starting video.</p>
      */
     @Override
     public ListLinkHandler fromUrl(final String url) throws ParsingException {
@@ -95,6 +95,9 @@ public final class YoutubePlaylistLinkHandlerFactory extends ListLinkHandlerFact
             if (listID != null && YoutubeParsingHelper.isYoutubeMixId(listID)) {
                 String videoID = Utils.getQueryValue(urlObj, "v");
                 if (videoID == null) {
+                    if (YoutubeParsingHelper.isYoutubeMusicStationId(listID)) {
+                        return super.fromUrl(url);
+                    }
                     videoID = YoutubeParsingHelper.extractVideoIdFromMixId(listID);
                 }
                 final String newUrl = "https://www.youtube.com/watch?v=" + videoID

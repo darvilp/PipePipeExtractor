@@ -20,7 +20,6 @@ import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler;
 import org.schabi.newpipe.extractor.localization.Localization;
-import org.schabi.newpipe.extractor.localization.TimeAgoParser;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.utils.JsonUtils;
 
@@ -169,42 +168,18 @@ public class YoutubeSearchExtractor extends YoutubeBaseSearchExtractor {
     private void collectStreamsFrom(final MultiInfoItemsCollector collector,
                                     final JsonArray contents) throws NothingFoundException,
             ParsingException {
-        final TimeAgoParser timeAgoParser = getTimeAgoParser();
+        final YoutubeBrowseItems cards = new YoutubeBrowseItems(collector, getTimeAgoParser());
 
         for (final Object content : contents) {
             final JsonObject item = (JsonObject) content;
             if (item.has("backgroundPromoRenderer")) {
                 throw new NothingFoundException(getTextFromObject(
                         item.getObject("backgroundPromoRenderer").getObject("bodyText")));
-            } else if (item.has("videoRenderer")) {
-                collector.commit(new YoutubeStreamInfoItemExtractor(item
-                        .getObject("videoRenderer"), timeAgoParser));
-            } else if (item.has("channelRenderer")) {
-                collector.commit(new YoutubeChannelInfoItemExtractor(item
-                        .getObject("channelRenderer")));
-            } else if (item.has("playlistRenderer")) {
-                collector.commit(new YoutubePlaylistInfoItemExtractor(item
-                        .getObject("playlistRenderer")));
-            } else if (item.has("lockupViewModel")) {
-                final JsonObject lockupViewModel = item.getObject("lockupViewModel");
-                final String contentType = lockupViewModel.getString("contentType");
-                if ("LOCKUP_CONTENT_TYPE_PLAYLIST".equals(contentType)
-                        || "LOCKUP_CONTENT_TYPE_PODCAST".equals(contentType)) {
-                    collector.commit(
-                            new YoutubeMixOrPlaylistLockupInfoItemExtractor(lockupViewModel));
-                } else if ("LOCKUP_CONTENT_TYPE_VIDEO".equals(contentType)) {
-                    collector.commit(new YoutubeLockupStreamInfoItemExtractor(
-                            lockupViewModel, timeAgoParser));
-                }
-            } else if (item.has("shortsLockupViewModel")) {
-                collector.commit(new YoutubeShortsInfoItemExtractor(
-                        item.getObject("shortsLockupViewModel")));
-            } else if (item.has("gridShelfViewModel")) {
-                final JsonArray shelfContents = item.getObject("gridShelfViewModel")
-                        .getArray("contents");
-                if (shelfContents != null) {
-                    collectStreamsFrom(collector, shelfContents);
-                }
+            }
+            // Traditional shelves in search are recommendations like "People also watched".
+            // They belong on channel pages, outside the main search results.
+            if (!item.has("shelfRenderer")) {
+                cards.collect(item);
             }
         }
     }

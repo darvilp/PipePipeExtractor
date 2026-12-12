@@ -17,12 +17,11 @@ import java.util.ArrayList;
 import java.util.Objects;
 
 import okio.ByteString;
-import static org.schabi.newpipe.extractor.NewPipe.getDownloader;
 
+import static org.schabi.newpipe.extractor.services.youtube.search.filter.YoutubeFilters.UTF_8;
 
 public final class YoutubeSearchSortFilter {
 
-    private static final String UTF_8 = "UTF_8";
     private String searchParameter = "";
 
     public YoutubeSearchSortFilter() {
