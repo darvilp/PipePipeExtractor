@@ -1,6 +1,7 @@
 package org.schabi.newpipe.extractor.stream;
 
 import org.schabi.newpipe.extractor.InfoItemsCollector;
+import org.schabi.newpipe.extractor.exceptions.FoundAdException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 
 import java.util.Comparator;
@@ -39,6 +40,10 @@ public class StreamInfoItemsCollector
 
     @Override
     public StreamInfoItem extract(final StreamInfoItemExtractor extractor) throws ParsingException {
+        if (extractor.isAd()) {
+            throw new FoundAdException("Found ad");
+        }
+
         final StreamInfoItem resultItem = new StreamInfoItem(
                 getServiceId(), extractor.getUrl(), extractor.getName(), extractor.getStreamType());
 
@@ -121,6 +126,8 @@ public class StreamInfoItemsCollector
     public void commit(final StreamInfoItemExtractor extractor) {
         try {
             addItem(extract(extractor));
+        } catch (final FoundAdException ae) {
+            // Older 1.x plugins use this exception to omit ads from the list.
         } catch (final Exception e) {
             addError(e);
         }

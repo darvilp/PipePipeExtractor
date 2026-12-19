@@ -56,6 +56,14 @@ public class StreamInfo extends Info {
         super(-1, "", "", "", "");
     }
 
+    /** @deprecated Retained for plugins compiled against earlier 1.x APIs. */
+    @Deprecated
+    public static class StreamExtractException extends ExtractionException {
+        StreamExtractException(final String message, final Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     public StreamInfo(final int serviceId, final String id, final String url, final String name) {
         super(serviceId, id, url, url, name);
     }

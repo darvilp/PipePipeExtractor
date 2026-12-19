@@ -13,6 +13,13 @@ import java.util.List;
 import static org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty;
 
 public abstract class SearchExtractor extends ListExtractor<InfoItem> {
+    /** @deprecated Retained for plugins compiled against earlier 1.x APIs. */
+    @Deprecated
+    public static class NothingFoundException extends ExtractionException {
+        public NothingFoundException(final String message) {
+            super(message);
+        }
+    }
 
     public SearchExtractor(final StreamingService service, final SearchQueryHandler linkHandler) {
         super(service, linkHandler);

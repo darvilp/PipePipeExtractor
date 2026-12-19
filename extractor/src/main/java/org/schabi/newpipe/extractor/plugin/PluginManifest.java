@@ -209,6 +209,14 @@ public final class PluginManifest {
                     || key.equals(PluginLogin.FUNCTIONS_KEY)) {
                 throw new PluginException("Invalid login.key");
             }
+            for (final PluginSetting setting : settings) {
+                final String settingKey = setting.getKey();
+                if (settingKey.equals(key) || settingKey.equals(PluginLogin.OVERRIDE_ENABLED_KEY)
+                        || settingKey.equals(PluginLogin.OVERRIDE_VALUE_KEY)
+                        || settingKey.equals(PluginLogin.FUNCTIONS_KEY)) {
+                    throw new PluginException("Setting conflicts with login key: " + settingKey);
+                }
+            }
             final Object functions = l.get("functions");
             if (functions != null && !(functions instanceof JsonArray)) {
                 throw new PluginException("login.functions must be an array");
