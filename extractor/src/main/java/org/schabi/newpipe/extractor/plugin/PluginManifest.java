@@ -7,8 +7,10 @@ import com.grack.nanojson.JsonParserException;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import javax.annotation.Nonnull;
@@ -23,7 +25,7 @@ import javax.annotation.Nullable;
  *   "name": "MyService",                      // must equal StreamingService name
  *   "versionCode": 3,
  *   "versionName": "1.2.0",
- *   "apiVersion": "1.0",                      // major.minor of PipePipePlugin API
+ *   "apiVersion": "1.3",                      // major.minor of PipePipePlugin API
  *   "author": "Jane Doe",                     // shown as "by Jane Doe" in the plugin settings
  *   "entryClass": "org.example.myservice.MyServicePlugin",
  *   "legacyServiceId": 1,                     // optional, only for ex built-in services
@@ -31,9 +33,13 @@ import javax.annotation.Nullable;
  *   "description": "...",                     // optional
  *   "icon": "icon.png",                       // optional, path of a PNG/WebP in the package
  *   "settings": [                             // optional
- *     {"key": "instance", "type": "string", "title": "Instance", "default": "https://..."}
+ *     {"key": "instance", "type": "string", "title": "Instance", "default": "https://..."},
+ *     {"key": "quality", "type": "select", "title": "Quality",  // since API 1.2
+ *      "values": ["1080p", {"value": "720", "title": "720p"}], "default": "1080p"},
+ *     {"key": "tabs", "type": "multiselect", "title": "Tabs",   // since API 1.2
+ *      "values": ["videos", "live"], "default": ["videos"]}
  *   ],
- *   "login": {                                // optional, cookie based web login
+ *   "login": {                                // optional, defaults to cookie based web login
  *     "url": "https://example.org/login",     // https page opened in a web view
  *     "cookie": "session",                    // cookie whose presence means logged in
  *     "key": "login_cookies"                  // optional, preference key of the cookie header
@@ -44,6 +50,11 @@ import javax.annotation.Nullable;
  *   }
  * }
  * </pre>
+ *
+ * <p>Since API 1.4, a login may instead declare {@code "type": "token"} with an optional
+ * {@code key} (default {@code login_token}), {@code title} and {@code summary}. Token login
+ * needs no {@code url} or {@code cookie}; the host asks for a raw access token. The optional
+ * {@code title} and {@code summary} also apply to cookie login.</p>
  *
  * <p>The icon should be a square, single color image on a transparent background (at most
  * {@value #ICON_MAX_DIMENSION} px per side): hosts tint it like other icons.</p>
@@ -166,26 +177,55 @@ public final class PluginManifest {
             } catch (final IllegalArgumentException e) {
                 throw new PluginException("Unknown setting type for " + key, e);
             }
-            final Object def = s.get("default");
-            settings.add(new PluginSetting(key, type, requireString(s, "title"),
-                    s.getString("summary", null), def == null ? null : String.valueOf(def)));
+            settings.add(parseSetting(s, key, type));
         }
 
         PluginLogin login = null;
         if (o.has("login")) {
             final JsonObject l = o.getObject("login");
-            final String url = requireString(l, "url");
-            if (!url.startsWith("https://")) {
-                throw new PluginException("login.url must be https");
+            final PluginLogin.Type type;
+            final String typeName = optionalString(l, "type");
+            try {
+                type = PluginLogin.Type.valueOf(
+                        (typeName == null ? "cookie" : typeName).toUpperCase(Locale.ROOT));
+            } catch (final IllegalArgumentException e) {
+                throw new PluginException("Unknown login.type: " + typeName, e);
             }
-            final String key = l.getString("key", PluginLogin.DEFAULT_KEY);
-            if (key.trim().isEmpty()) {
+            String url = null;
+            String cookie = null;
+            if (type == PluginLogin.Type.COOKIE) {
+                url = requireString(l, "url");
+                if (!url.startsWith("https://")) {
+                    throw new PluginException("login.url must be https");
+                }
+                cookie = requireString(l, "cookie");
+            }
+            final String declaredKey = optionalString(l, "key");
+            final String key = declaredKey != null ? declaredKey
+                    : type == PluginLogin.Type.TOKEN ? PluginLogin.DEFAULT_TOKEN_KEY
+                    : PluginLogin.DEFAULT_KEY;
+            if (key.trim().isEmpty() || key.equals(PluginLogin.OVERRIDE_ENABLED_KEY)
+                    || key.equals(PluginLogin.OVERRIDE_VALUE_KEY)
+                    || key.equals(PluginLogin.FUNCTIONS_KEY)) {
                 throw new PluginException("Invalid login.key");
             }
-            login = new PluginLogin(url, requireString(l, "cookie"), key);
+            final Object functions = l.get("functions");
+            if (functions != null && !(functions instanceof JsonArray)) {
+                throw new PluginException("login.functions must be an array");
+            }
+            login = new PluginLogin(type, url, cookie, key,
+                    functions == null ? Collections.emptyList()
+                            : parseOptions((JsonArray) functions, "login.functions"),
+                    optionalString(l, "title"), optionalString(l, "summary"));
         }
 
         final PluginTheme theme = o.has("theme") ? PluginTheme.parse(o.getObject("theme")) : null;
+
+        final Object legacyId = o.get("legacyServiceId");
+        if (o.has("legacyServiceId") && (!(legacyId instanceof Integer || legacyId instanceof Long)
+                || ((Number) legacyId).longValue() < 1 || ((Number) legacyId).longValue() > 4)) {
+            throw new PluginException("legacyServiceId must be an integer from 1 to 4");
+        }
 
         return new PluginManifest(
                 pluginId,
@@ -205,6 +245,79 @@ public final class PluginManifest {
                 theme);
     }
 
+    @Nonnull
+    private static PluginSetting parseSetting(@Nonnull final JsonObject s,
+                                              @Nonnull final String key,
+                                              @Nonnull final PluginSetting.Type type)
+            throws PluginException {
+        final String title = requireString(s, "title");
+        final String summary = s.getString("summary", null);
+        final Object def = s.get("default");
+        if (type != PluginSetting.Type.SELECT && type != PluginSetting.Type.MULTISELECT) {
+            return new PluginSetting(key, type, title, summary,
+                    def == null ? null : String.valueOf(def));
+        }
+
+        if (!(s.get("values") instanceof JsonArray) || s.getArray("values").isEmpty()) {
+            throw new PluginException("Missing values for " + key);
+        }
+        final List<PluginSetting.Option> values = parseOptions(s.getArray("values"), key);
+        final Set<String> seen = new HashSet<>();
+        for (final PluginSetting.Option option : values) {
+            seen.add(option.getValue());
+        }
+
+        if (type == PluginSetting.Type.SELECT) {
+            if (def != null && !(def instanceof String && seen.contains(def))) {
+                throw new PluginException("Default of " + key + " is not one of its values");
+            }
+            return new PluginSetting(key, type, title, summary, (String) def,
+                    values, Collections.emptyList());
+        }
+
+        final List<String> defaults = new ArrayList<>();
+        if (def != null) {
+            if (!(def instanceof JsonArray)) {
+                throw new PluginException("Default of " + key + " must be an array");
+            }
+            for (final Object d : (JsonArray) def) {
+                if (!(d instanceof String) || !seen.contains(d)) {
+                    throw new PluginException("Default of " + key + " is not one of its values");
+                }
+                if (!defaults.contains(d)) {
+                    defaults.add((String) d);
+                }
+            }
+        }
+        return new PluginSetting(key, type, title, summary, null, values, defaults);
+    }
+
+    @Nonnull
+    private static List<PluginSetting.Option> parseOptions(@Nonnull final JsonArray valuesArray,
+                                                          @Nonnull final String key)
+            throws PluginException {
+        final List<PluginSetting.Option> values = new ArrayList<>();
+        final Set<String> seen = new HashSet<>();
+        for (int i = 0; i < valuesArray.size(); i++) {
+            final Object item = valuesArray.get(i);
+            final PluginSetting.Option option;
+            if (item instanceof String) {
+                option = new PluginSetting.Option((String) item, (String) item);
+            } else if (item instanceof JsonObject) {
+                final JsonObject o = (JsonObject) item;
+                final String value = requireString(o, "value");
+                option = new PluginSetting.Option(value, o.getString("title", value));
+            } else {
+                throw new PluginException("Invalid value of " + key);
+            }
+            if (option.getValue().trim().isEmpty() || !seen.add(option.getValue())) {
+                throw new PluginException("Empty or duplicate value of " + key);
+            }
+            values.add(option);
+        }
+        return values;
+    }
+
     public static boolean isValidPluginId(@Nullable final String pluginId) {
         return pluginId != null && pluginId.length() <= 128
                 && ID_PATTERN.matcher(pluginId).matches();
@@ -220,6 +333,16 @@ public final class PluginManifest {
 
     public boolean isApiCompatible() {
         return isApiCompatible(apiMajor, apiMinor);
+    }
+
+    @Nullable
+    private static String optionalString(@Nonnull final JsonObject o, @Nonnull final String key)
+            throws PluginException {
+        final Object value = o.get(key);
+        if (value != null && !(value instanceof String)) {
+            throw new PluginException(key + " must be a string");
+        }
+        return (String) value;
     }
 
     @Nonnull

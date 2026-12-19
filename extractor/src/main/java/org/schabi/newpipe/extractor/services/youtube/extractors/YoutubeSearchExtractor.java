@@ -166,16 +166,11 @@ public class YoutubeSearchExtractor extends YoutubeBaseSearchExtractor {
     }
 
     private void collectStreamsFrom(final MultiInfoItemsCollector collector,
-                                    final JsonArray contents) throws NothingFoundException,
-            ParsingException {
+                                    final JsonArray contents) throws ParsingException {
         final YoutubeBrowseItems cards = new YoutubeBrowseItems(collector, getTimeAgoParser());
 
         for (final Object content : contents) {
             final JsonObject item = (JsonObject) content;
-            if (item.has("backgroundPromoRenderer")) {
-                throw new NothingFoundException(getTextFromObject(
-                        item.getObject("backgroundPromoRenderer").getObject("bodyText")));
-            }
             // Traditional shelves in search are recommendations like "People also watched".
             // They belong on channel pages, outside the main search results.
             if (!item.has("shelfRenderer")) {

@@ -77,6 +77,11 @@ class SponsorBlockHookTest {
         settings.includeSponsorCategory = true;
         SponsorBlockExtractorHelper.getSegments(ServiceList.BiliBili.getStreamExtractor(BILIBILI_URL),
                 settings);
+        assertNull(requestedUrl);
+        settings.biliBiliApiUrl = "https://example.org/api/";
+        SponsorBlockExtractorHelper.getSegments(ServiceList.BiliBili.getStreamExtractor(BILIBILI_URL),
+                settings);
+        assertEquals("example.org", requestedUrl.host());
         assertEquals("[\"sponsor\"]", requestedUrl.queryParameter("categories"));
         assertFalse(requestedUrl.queryParameterNames().contains("userAgent"));
     }

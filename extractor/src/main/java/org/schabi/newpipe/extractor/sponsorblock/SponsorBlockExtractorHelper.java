@@ -27,7 +27,6 @@ import okhttp3.HttpUrl;
 
 public final class SponsorBlockExtractorHelper {
     private static final String YOUTUBE_API_URL = "https://sponsor.ajay.app/api/";
-    private static final String BILIBILI_API_URL = "https://bsbsb.top/api/";
 
     private SponsorBlockExtractorHelper() {
     }
@@ -41,6 +40,11 @@ public final class SponsorBlockExtractorHelper {
             return new SponsorBlockSegment[0];
         }
 
+        final int serviceId = extractor.getServiceId();
+        final String apiUrl = getApiUrl(serviceId, apiSettings);
+        if (apiUrl.isEmpty()) {
+            return new SponsorBlockSegment[0];
+        }
         String videoId = extractor.getId();
         videoId = videoId.split("\\?")[0];
 
@@ -96,8 +100,6 @@ public final class SponsorBlockExtractorHelper {
             return new SponsorBlockSegment[0];
         }
 
-        final int serviceId = extractor.getServiceId();
-        final String apiUrl = getApiUrl(serviceId, apiSettings);
         final boolean biliBili = isBiliBili(serviceId);
         // bsbsb.top (BiliBili SponsorBlock) rejects unknown query parameters,
         // while sponsor.ajay.app requires the userAgent one.
@@ -176,6 +178,7 @@ public final class SponsorBlockExtractorHelper {
             throw new IOException("SponsorBlock Hook/Greetings is supported only on YouTube");
         }
 
+        requireServer(apiUrl);
         String videoId = streamInfo.getId();
         videoId = videoId.split("\\?")[0];
 
@@ -224,12 +227,19 @@ public final class SponsorBlockExtractorHelper {
                                                          final String userId,
                                                          final boolean biliBili)
             throws IOException, AntiBotException {
+        requireServer(apiUrl);
         final String url = apiUrl + "voteOnSponsorTime?"
                 + "UUID=" + uuid
                 + "&userID=" + userId
                 + "&type=" + vote;
 
         return executeHttps(Request.newBuilder().post(url, new byte[0]), biliBili);
+    }
+
+    private static void requireServer(final String apiUrl) throws IOException {
+        if (apiUrl == null || apiUrl.isEmpty() || apiUrl.startsWith("https://bsbsb.top/")) {
+            throw new IOException("No active SponsorBlock server");
+        }
     }
 
     private static Response executeHttps(final Request.Builder request, final boolean biliBili)
@@ -256,7 +266,7 @@ public final class SponsorBlockExtractorHelper {
     }
 
     public static String getDefaultApiUrl(final int serviceId) {
-        return isBiliBili(serviceId) ? BILIBILI_API_URL : YOUTUBE_API_URL;
+        return isBiliBili(serviceId) ? "" : YOUTUBE_API_URL;
     }
 
     public static String getVoteApiUrl(final SponsorBlockSegment segment) {
@@ -274,7 +284,7 @@ public final class SponsorBlockExtractorHelper {
             final String override = isBiliBili(serviceId) ? settings.biliBiliApiUrl
                     : serviceId == ServiceList.YouTube.getServiceId() ? settings.youTubeApiUrl : null;
             final String normalized = normalizeApiUrl(override);
-            if (normalized != null) {
+            if (normalized != null && !normalized.startsWith("https://bsbsb.top/")) {
                 return normalized;
             }
         }

@@ -12,7 +12,6 @@ import org.schabi.newpipe.extractor.StreamingService;
 import org.schabi.newpipe.extractor.channel.ChannelExtractor;
 import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Response;
-import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.linkhandler.ChannelTabs;
@@ -741,7 +740,7 @@ public class YoutubeChannelExtractor extends ChannelExtractor {
                 featuredPage = extractFeaturedItems(home);
             }
             if (tabs.isEmpty() && featuredPage == null) {
-                throw new ContentNotSupportedException("This channel has no supported tabs");
+                throw new ParsingException("This channel has no supported tabs");
             }
             return null;
         }

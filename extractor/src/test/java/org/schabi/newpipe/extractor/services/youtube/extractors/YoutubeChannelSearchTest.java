@@ -15,7 +15,7 @@ import org.schabi.newpipe.extractor.downloader.CancellableCall;
 import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Request;
 import org.schabi.newpipe.extractor.downloader.Response;
-import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.linkhandler.ChannelTabs;
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
@@ -252,6 +252,20 @@ class YoutubeChannelSearchTest {
     }
 
     @Test
+    void missingPlaylistAlertsStayDistinctFromOtherServiceFailures() throws Exception {
+        for (final String text : List.of("Esta lista de reproducción no existe.",
+                "Diese Playlist existiert nicht.", "Please sign in.")) {
+            final var alert = com.grack.nanojson.JsonParser.object().from("""
+                    {"alerts":[{"alertRenderer":{"type":"ERROR","text":{"simpleText":"%s"}}}]}
+                    """.formatted(text));
+            final var failure = org.junit.jupiter.api.Assertions.assertThrows(
+                    org.schabi.newpipe.extractor.exceptions.ExtractionException.class,
+                    () -> YoutubeParsingHelper.defaultAlertsCheck(alert));
+            assertEquals(!text.startsWith("Please"), failure instanceof ContentNotAvailableException);
+        }
+    }
+
+    @Test
     void topicShelvesKeepTheirOwnUploadersAndOnlyStreamsEnterTheQueue() throws Exception {
         final String cards = """
                 {"richItemRenderer":{"content":{"lockupViewModel":{
@@ -275,7 +289,7 @@ class YoutubeChannelSearchTest {
                   ]}}}}
                 """.formatted(ID, cards)));
         final ChannelInfo info = ChannelInfo.getInfo(ServiceList.YouTube, CHANNEL);
-        assertFalse(info.getErrors().stream().anyMatch(ContentNotSupportedException.class::isInstance));
+        assertFalse(info.getErrors().stream().anyMatch(ContentNotAvailableException.class::isInstance));
         assertEquals(List.of("Radio", "From another creator"),
                 info.getFeaturedItems().stream().map(InfoItem::getName).toList());
         assertTrue(info.getFeaturedItems().get(0) instanceof PlaylistInfoItem);
@@ -377,7 +391,7 @@ class YoutubeChannelSearchTest {
         final var info = ChannelInfo.getInfo(ServiceList.YouTube, CHANNEL);
         assertTrue(info.getRelatedItems().isEmpty());
         assertEquals(List.of("A collection"), info.getFeaturedItems().stream().map(InfoItem::getName).toList());
-        assertFalse(info.getErrors().stream().anyMatch(ContentNotSupportedException.class::isInstance));
+        assertFalse(info.getErrors().stream().anyMatch(ContentNotAvailableException.class::isInstance));
     }
 
     @Test
@@ -439,7 +453,7 @@ class YoutubeChannelSearchTest {
             final var info = ChannelInfo.getInfo(service, CHANNEL);
             assertEquals(1, info.getFilteredCount());
             assertTrue(info.getFeaturedItems().isEmpty());
-            assertFalse(info.getErrors().stream().anyMatch(ContentNotSupportedException.class::isInstance));
+            assertFalse(info.getErrors().stream().anyMatch(ContentNotAvailableException.class::isInstance));
         } finally {
             service.setFilterTypes(types);
             service.setFilterConfig(config);
