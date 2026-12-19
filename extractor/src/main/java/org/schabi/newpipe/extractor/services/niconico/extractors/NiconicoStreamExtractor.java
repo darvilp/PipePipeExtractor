@@ -160,8 +160,13 @@ public class NiconicoStreamExtractor extends StreamExtractor {
             return page.getElementsByClass("thumbnail").attr("src")
                     .replace("http:", "https:");
         }
-        // The OGP image includes a play button overlay; use the player thumbnail instead.
-        return watch.getObject("video").getObject("thumbnail").getString("player")
+        return videoThumbnailUrl(watch.getObject("video").getObject("thumbnail"));
+    }
+
+    static String videoThumbnailUrl(final JsonObject thumbnail) {
+        // Prefer the unobstructed player image. Older responses may only have the OGP image.
+        final String player = thumbnail.getString("player");
+        return (StringUtils.isBlank(player) ? thumbnail.getString("ogp", "") : player)
                 .replace("http:", "https:");
     }
 
