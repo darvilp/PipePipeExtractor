@@ -1183,6 +1183,29 @@ YoutubeParsingHelper {
         return result;
     }
 
+    private static final Pattern MUSIC_ARTWORK = Pattern.compile(
+            "(https://(?:lh3|yt3)\\.googleusercontent\\.com/[^=?#]+)=w(\\d{1,4})-h\\2\\b([-\\w]*)");
+
+    /** All YouTube Music search filters share this thumbnail renderer. */
+    @Nonnull
+    public static String getMusicThumbnailUrl(final JsonObject item) throws ParsingException {
+        final JsonArray thumbnails = item.getObject("thumbnail").getObject("musicThumbnailRenderer")
+                .getObject("thumbnail").getArray("thumbnails");
+        final String url = getImagesFromThumbnailsArray(thumbnails).stream()
+                .max(Comparator.comparingLong(image ->
+                        (long) Math.max(1, image.getWidth()) * Math.max(1, image.getHeight())))
+                .orElseThrow(() -> new ParsingException("Could not get music thumbnail"))
+                .getUrl();
+
+        // Song and artist searches often stop at 120px. Request a list-sized rendition
+        // from the same image server, preserving crop and format flags.
+        final Matcher art = MUSIC_ARTWORK.matcher(url);
+        if (art.matches() && Integer.parseInt(art.group(2)) < 480) {
+            return art.group(1) + "=w480-h480" + art.group(3);
+        }
+        return url;
+    }
+
     public static String getThumbnailUrlFromInfoItem(final JsonObject infoItem)
             throws ParsingException {
         // TODO: Don't simply get the first item, but look at all thumbnails and their resolution

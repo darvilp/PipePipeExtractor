@@ -13,7 +13,7 @@ import static org.schabi.newpipe.extractor.ListExtractor.ITEM_COUNT_MORE_THAN_10
 import static org.schabi.newpipe.extractor.ListExtractor.ITEM_COUNT_UNKNOWN;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getChannelIdFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject;
-import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getImagesFromThumbnailsArray;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getMusicThumbnailUrl;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubeChannelName;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubePlaylistTitle;
@@ -37,15 +37,7 @@ public class YoutubeMusicAlbumOrPlaylistInfoItemExtractor implements PlaylistInf
     @Nonnull
     @Override
     public String getThumbnailUrl() throws ParsingException {
-        try {
-            return getImagesFromThumbnailsArray(
-                    albumOrPlaylistInfoItem.getObject("thumbnail")
-                            .getObject("musicThumbnailRenderer")
-                            .getObject("thumbnail")
-                            .getArray("thumbnails")).get(0).getUrl();
-        } catch (final Exception e) {
-            throw new ParsingException("Could not get thumbnails", e);
-        }
+        return getMusicThumbnailUrl(albumOrPlaylistInfoItem);
     }
 
     @Override

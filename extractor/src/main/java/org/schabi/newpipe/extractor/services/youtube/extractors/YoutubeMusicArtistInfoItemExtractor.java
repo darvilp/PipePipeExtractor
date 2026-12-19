@@ -12,7 +12,7 @@ import javax.annotation.Nullable;
 
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getChannelIdFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject;
-import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getImagesFromThumbnailsArray;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getMusicThumbnailUrl;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.normalizeYoutubeChannelName;
 import static org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty;
@@ -27,15 +27,7 @@ public class YoutubeMusicArtistInfoItemExtractor implements ChannelInfoItemExtra
     @Nonnull
     @Override
     public String getThumbnailUrl() throws ParsingException {
-        try {
-            return getImagesFromThumbnailsArray(
-                    artistInfoItem.getObject("thumbnail")
-                            .getObject("musicThumbnailRenderer")
-                            .getObject("thumbnail")
-                            .getArray("thumbnails")).get(0).getUrl();
-        } catch (final Exception e) {
-            throw new ParsingException("Could not get thumbnails", e);
-        }
+        return getMusicThumbnailUrl(artistInfoItem);
     }
 
     @Override

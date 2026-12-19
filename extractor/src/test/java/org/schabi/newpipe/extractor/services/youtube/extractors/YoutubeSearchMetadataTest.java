@@ -19,15 +19,18 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
 import org.schabi.newpipe.extractor.services.youtube.search.filter.YoutubeSearchSortFilter;
 import org.schabi.newpipe.extractor.services.youtube.search.filter.protobuf.TypeFilter;
 import org.schabi.newpipe.extractor.stream.StreamInfoItem;
+import org.schabi.newpipe.extractor.stream.StreamInfoItemsCollector;
 
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_SONGS;
+import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS;
 
 class YoutubeSearchMetadataTest {
     private Downloader previousDownloader;
@@ -63,6 +66,90 @@ class YoutubeSearchMetadataTest {
         final YoutubeSearchSortFilter filter = new YoutubeSearchSortFilter();
         final String encoded = filter.encodeSp(null, null, TypeFilter.channel, null, null, null);
         assertEquals((long) TypeFilter.channel.getValue(), filter.decodeSp(encoded).filter.type);
+    }
+
+    @Test
+    void musicSearchReadsSongPlaysFromTheExtraColumnAndKeepsTheDuration() throws Exception {
+        final var item = JsonParser.object().from("""
+                {"playlistItemData":{"videoId":"eXamp1e0001"},"flexColumns":[
+                  {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[
+                    {"text":"Cartoons"},{"text":" • "},{"text":"1998"},{"text":" • "},{"text":"3:12"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"5.6M plays"}]}}}
+                ]}
+                """);
+        final var details = item.getArray("flexColumns").getObject(1)
+                .getObject("musicResponsiveListItemFlexColumnRenderer").getObject("text").getArray("runs");
+        final var song = new YoutubeMusicSongOrVideoInfoItemExtractor(item, details, MUSIC_SONGS);
+        final var stream = new StreamInfoItemsCollector(ServiceList.YouTube.getServiceId()).extract(song);
+        assertEquals(5_600_000, stream.getViewCount());
+        assertEquals(192, stream.getDuration());
+        assertEquals("Cartoons", stream.getUploaderName());
+        item.getArray("flexColumns").remove(2);
+        assertEquals(-1, song.getViewCount());
+    }
+
+    @Test
+    void musicSearchOnlyAcceptsLabelledCountsInMetadata() throws Exception {
+        for (final String filter : List.of(MUSIC_SONGS, MUSIC_VIDEOS)) {
+            for (final var example : Map.of("1.8B views", 1_800_000_000L, "785K plays", 785_000L,
+                    "9,876 views", 9876L, "1 play", 1L, "No plays", 0L, "No views", 0L,
+                    "1989", -1L, "35 songs", -1L, "3:25", -1L, "Album X", -1L).entrySet()) {
+                final var details = JsonParser.array().from("""
+                        [{"text":"Artist"},{"text":" • "},{"text":"%s"},{"text":" • "},
+                         {"text":"Extra metadata"},{"text":" • "},{"text":"4:02"}]
+                        """.formatted(example.getKey()));
+                final var row = new YoutubeMusicSongOrVideoInfoItemExtractor(new JsonObject(), details, filter);
+                assertEquals(example.getValue().longValue(), row.getViewCount(), example.getKey());
+            }
+        }
+    }
+
+    @Test
+    void musicSearchChoosesLargestUsableImageForEveryFilter() throws Exception {
+        final var item = musicThumbnails("""
+                {"url":"//images.example.org/small","width":60,"height":60},
+                {"url":"//images.example.org/large","width":544,"height":544},
+                {"url":"","width":1080,"height":1080},
+                {"url":"//images.example.org/medium","width":120,"height":120}
+                """);
+        final var empty = JsonParser.array().from("[]");
+        final String expected = "https://images.example.org/large";
+        assertEquals(expected, new YoutubeMusicArtistInfoItemExtractor(item).getThumbnailUrl());
+        for (final String filter : List.of(MUSIC_SONGS, MUSIC_VIDEOS)) {
+            assertEquals(expected, new YoutubeMusicSongOrVideoInfoItemExtractor(item, empty, filter)
+                    .getThumbnailUrl());
+        }
+        for (final String filter : List.of(MUSIC_ALBUMS, MUSIC_PLAYLISTS)) {
+            assertEquals(expected, new YoutubeMusicAlbumOrPlaylistInfoItemExtractor(item, empty, filter)
+                    .getThumbnailUrl());
+        }
+    }
+
+    @Test
+    void musicSearchOnlyResizesRecognizedSmallSquareArtwork() throws Exception {
+        for (final String host : List.of("yt3.googleusercontent.com", "lh3.googleusercontent.com")) {
+            final String base = "https://" + host + "/cover";
+            assertEquals(base + "=w480-h480-p-l90-rj", musicCover(base + "=w120-h120-p-l90-rj"));
+            assertEquals(base + "=w544-h544-l90-rj", musicCover(base + "=w544-h544-l90-rj"));
+            assertEquals(base + "=w120-h90", musicCover(base + "=w120-h90"));
+            assertEquals(base + "=w60-h600", musicCover(base + "=w60-h600"));
+        }
+        for (final String url : List.of("https://i.ytimg.com/vi/example/sddefault.jpg",
+                "https://example.org/art=w60-h60", "https://lh3.googleusercontent.com/art=w60-h60?sig=1")) {
+            assertEquals(url, musicCover(url));
+        }
+    }
+
+    private static String musicCover(final String url) throws Exception {
+        return new YoutubeMusicArtistInfoItemExtractor(musicThumbnails(
+                "{\"url\":\"" + url + "\"}")).getThumbnailUrl();
+    }
+
+    private static JsonObject musicThumbnails(final String rows) throws Exception {
+        return JsonParser.object().from("""
+                {"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[%s]}}}}
+                """.formatted(rows));
     }
 
     @Test

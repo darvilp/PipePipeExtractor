@@ -7,16 +7,17 @@ import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.stream.StreamInfoItemExtractor;
 import org.schabi.newpipe.extractor.stream.StreamType;
-import org.schabi.newpipe.extractor.utils.Parser;
 import org.schabi.newpipe.extractor.utils.Utils;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject;
-import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getImagesFromThumbnailsArray;
+import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getMusicThumbnailUrl;
 import static org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getUrlFromNavigationEndpoint;
-import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_SONGS;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS;
 import static org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty;
 
@@ -168,36 +169,52 @@ public class YoutubeMusicSongOrVideoInfoItemExtractor implements StreamInfoItemE
         return null;
     }
 
+    // Music search requests en-GB. Never interpret an album title, year or duration as a count.
+    private static final Pattern PLAY_COUNT = Pattern.compile(
+            "(No|\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?[KMB]?)\\s+(?:plays?|views?)",
+            Pattern.CASE_INSENSITIVE);
+
     @Override
     public long getViewCount() throws ParsingException {
-        if (searchType.equals(MUSIC_SONGS)) {
-            return -1;
-        }
-        final String viewCount = descriptionElements
-                .getObject(descriptionElements.size() - 3)
-                .getString("text");
-        if (!isNullOrEmpty(viewCount)) {
-            try {
-                return Utils.mixedNumberWordToLong(viewCount);
-            } catch (final Parser.RegexException e) {
-                // probably viewCount == "No views" or similar
-                return 0;
+        // Songs usually have a dedicated plays column after the title and byline.
+        final JsonArray columns = songOrVideoInfoItem.getArray("flexColumns");
+        for (int i = 2; i < columns.size(); i++) {
+            final JsonObject text = columns.getObject(i)
+                    .getObject("musicResponsiveListItemFlexColumnRenderer").getObject("text");
+            final long count = parsePlayCount(getTextFromObject(text));
+            if (count >= 0) {
+                return count;
             }
         }
-        throw new ParsingException("Could not get view count");
+
+        // Videos and some song results put the count among the byline runs.
+        for (int i = 1; i < descriptionElements.size(); i++) {
+            final JsonObject run = descriptionElements.getObject(i);
+            if (!run.has("navigationEndpoint")) {
+                final long count = parsePlayCount(run.getString("text"));
+                if (count >= 0) {
+                    return count;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static long parsePlayCount(@Nullable final String text) throws ParsingException {
+        if (text == null) {
+            return -1;
+        }
+        final Matcher match = PLAY_COUNT.matcher(text.replace('\u00a0', ' ').trim());
+        if (!match.matches()) {
+            return -1;
+        }
+        final String number = match.group(1);
+        return "No".equalsIgnoreCase(number) ? 0 : Utils.mixedNumberWordToLong(number.replace(",", ""));
     }
 
     @Nonnull
     @Override
     public String getThumbnailUrl() throws ParsingException {
-        try {
-            return getImagesFromThumbnailsArray(
-                    songOrVideoInfoItem.getObject("thumbnail")
-                            .getObject("musicThumbnailRenderer")
-                            .getObject("thumbnail")
-                            .getArray("thumbnails")).get(0).getUrl();
-        } catch (final Exception e) {
-            throw new ParsingException("Could not get thumbnails", e);
-        }
+        return getMusicThumbnailUrl(songOrVideoInfoItem);
     }
 }
