@@ -4,6 +4,7 @@ import com.grack.nanojson.JsonArray;
 import com.grack.nanojson.JsonObject;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeAiDisclosure;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.stream.StreamInfoItemExtractor;
 import org.schabi.newpipe.extractor.stream.StreamType;
@@ -42,6 +43,11 @@ public class YoutubeMusicSongOrVideoInfoItemExtractor implements StreamInfoItemE
             return "https://music.youtube.com/watch?v=" + id;
         }
         throw new ParsingException("Could not get URL");
+    }
+
+    @Override
+    public boolean isAiDisclosed() {
+        return YoutubeAiDisclosure.hasBadge(songOrVideoInfoItem);
     }
 
     @Override

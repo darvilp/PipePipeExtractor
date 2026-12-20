@@ -45,6 +45,7 @@ public class StreamInfoItem extends InfoItem {
     private boolean uploaderVerified = false;
     private boolean isRoundPlayStream = false;
     private long startAt = -1;
+    private boolean aiDisclosed;
     private boolean shortFormContent = false;
     private boolean requiresMembership = false;
 
@@ -151,6 +152,15 @@ public class StreamInfoItem extends InfoItem {
 
     public void setUploaderVerified(final boolean uploaderVerified) {
         this.uploaderVerified = uploaderVerified;
+    }
+
+    /** False means that no disclosure was seen, not that the video was verified as authentic. */
+    public boolean isAiDisclosed() {
+        return aiDisclosed;
+    }
+
+    public void setAiDisclosed(final boolean disclosed) {
+        aiDisclosed = disclosed;
     }
 
     public boolean isShortFormContent() {

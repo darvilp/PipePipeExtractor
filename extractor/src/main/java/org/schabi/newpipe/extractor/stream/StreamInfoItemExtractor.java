@@ -171,6 +171,11 @@ public interface StreamInfoItemExtractor extends InfoItemExtractor {
         return false;
     }
 
+    /** Whether the service explicitly labels this video as AI-generated or altered. */
+    default boolean isAiDisclosed() {
+        return false;
+    }
+
     /**
      * Whether the stream is only available to channel members.
      *

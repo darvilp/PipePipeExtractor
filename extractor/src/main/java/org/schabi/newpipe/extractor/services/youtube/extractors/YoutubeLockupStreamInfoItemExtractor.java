@@ -6,6 +6,7 @@ import org.schabi.newpipe.extractor.Image;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.localization.TimeAgoParser;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeAiDisclosure;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory;
 import org.schabi.newpipe.extractor.stream.StreamInfoItemExtractor;
@@ -45,6 +46,11 @@ public class YoutubeLockupStreamInfoItemExtractor implements StreamInfoItemExtra
         this.lockupMetadataViewModel = lockupViewModel.getObject("metadata")
                 .getObject("lockupMetadataViewModel");
         this.timeAgoParser = timeAgoParser;
+    }
+
+    @Override
+    public boolean isAiDisclosed() {
+        return YoutubeAiDisclosure.fromLockup(lockupMetadataViewModel, thumbnailViewModel);
     }
 
     @Override

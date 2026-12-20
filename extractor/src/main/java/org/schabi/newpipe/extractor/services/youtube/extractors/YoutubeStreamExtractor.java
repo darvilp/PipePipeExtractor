@@ -32,6 +32,7 @@ import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.exceptions.*;
 import org.schabi.newpipe.extractor.linkhandler.LinkHandler;
 import org.schabi.newpipe.extractor.localization.*;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeAiDisclosure;
 import org.schabi.newpipe.extractor.services.youtube.*;
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeChannelLinkHandlerFactory;
 import org.schabi.newpipe.extractor.services.youtube.sabr.exception.SabrProtocolException;
@@ -2151,6 +2152,11 @@ public class YoutubeStreamExtractor extends StreamExtractor {
 
 
     @Override
+    public boolean isAiDisclosed() {
+        return YoutubeAiDisclosure.fromWatchNext(nextResponse);
+    }
+
+    @Override
     public void onFetchPage(@Nonnull final Downloader downloader)
             throws IOException, ExtractionException {
 
@@ -2176,13 +2182,7 @@ public class YoutubeStreamExtractor extends StreamExtractor {
                 localization, contentCountry, videoId, this);
         logPerformance(videoId, "schedule.webPlayer", stageStartedAt);
 
-        final byte[] body = JsonWriter.string(
-                prepareDesktopJsonBuilder(getExtractorLocalization(), contentCountry)
-                        .value(VIDEO_ID, videoId)
-                        .value(CONTENT_CHECK_OK, true)
-                        .value(RACY_CHECK_OK, true)
-                        .done())
-                .getBytes(StandardCharsets.UTF_8);
+        final byte[] body = watchNextBody(videoId, getExtractorLocalization(), contentCountry);
         stageStartedAt = System.nanoTime();
         final CancellableCall nextDataCall = getJsonPostResponseAsync(
                 NEXT, body, localization, new Downloader.AsyncCallback() {

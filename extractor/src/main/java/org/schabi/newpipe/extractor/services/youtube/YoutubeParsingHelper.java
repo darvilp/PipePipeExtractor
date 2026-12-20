@@ -1420,6 +1420,19 @@ YoutubeParsingHelper {
                         + DISABLE_PRETTY_PRINT_PARAMETER, headers, body, localization)));
     }
 
+    /** Shared with callers requesting watch metadata without resolving playback streams. */
+    public static byte[] watchNextBody(final String videoId, final Localization localization,
+                                       final ContentCountry contentCountry)
+            throws IOException, ExtractionException {
+        return JsonWriter.string(
+                prepareDesktopJsonBuilder(localization, contentCountry)
+                        .value(VIDEO_ID, videoId)
+                        .value(CONTENT_CHECK_OK, true)
+                        .value(RACY_CHECK_OK, true)
+                        .done())
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
     public static CancellableCall getJsonPostResponseAsync(final String endpoint,
                                                 final byte[] body,
                                                 final Localization localization,

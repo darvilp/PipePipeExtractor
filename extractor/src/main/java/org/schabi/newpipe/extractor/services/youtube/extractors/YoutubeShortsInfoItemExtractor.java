@@ -3,6 +3,7 @@ package org.schabi.newpipe.extractor.services.youtube.extractors;
 import com.grack.nanojson.JsonObject;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeAiDisclosure;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.stream.StreamInfoItemExtractor;
 import org.schabi.newpipe.extractor.stream.StreamType;
@@ -15,6 +16,11 @@ public class YoutubeShortsInfoItemExtractor implements StreamInfoItemExtractor {
     public YoutubeShortsInfoItemExtractor(JsonObject item) {
         this.item = item;
     }
+    @Override
+    public boolean isAiDisclosed() {
+        return YoutubeAiDisclosure.hasBadge(item);
+    }
+
     @Override
     public String getName() throws ParsingException {
         return item.getObject("overlayMetadata").getObject("primaryText").getString("content");

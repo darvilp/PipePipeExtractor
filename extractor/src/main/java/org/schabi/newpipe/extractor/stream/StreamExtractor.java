@@ -703,6 +703,11 @@ public abstract class StreamExtractor extends Extractor {
         return false;
     }
 
+    /** Whether the service explicitly labels this video as AI-generated or altered. */
+    public boolean isAiDisclosed() {
+        return false;
+    }
+
     /**
      * Whether the stream is only available to channel members.
      *

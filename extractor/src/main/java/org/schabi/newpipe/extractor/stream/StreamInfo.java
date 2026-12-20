@@ -498,6 +498,11 @@ public class StreamInfo extends Info {
             streamInfo.addError(e);
         }
         try {
+            streamInfo.setAiDisclosed(extractor.isAiDisclosed());
+        } catch (final Exception e) {
+            streamInfo.addError(e);
+        }
+        try {
             streamInfo.setShortFormContent(extractor.isShortFormContent());
         } catch (final Exception e) {
             streamInfo.addError(e);
@@ -587,6 +592,7 @@ public class StreamInfo extends Info {
     private boolean isRoundPlayStream;
     private long startAt = -1;
     private List<StreamInfoItem> partitions = new ArrayList<>();
+    private boolean aiDisclosed;
     private boolean shortFormContent = false;
     private List<SponsorBlockSegment> sponsorBlockSegments = new ArrayList<>();
     private boolean fetchSponsorBlockFinished = false;
@@ -1044,6 +1050,15 @@ public class StreamInfo extends Info {
 
     public int getStreamsLength(){
         return videoOnlyStreams.size() + audioStreams.size() + videoStreams.size();
+    }
+
+    /** False means that no disclosure was seen, not that the video was verified as authentic. */
+    public boolean isAiDisclosed() {
+        return aiDisclosed;
+    }
+
+    public void setAiDisclosed(final boolean disclosed) {
+        aiDisclosed = disclosed;
     }
 
     public boolean isShortFormContent() {
