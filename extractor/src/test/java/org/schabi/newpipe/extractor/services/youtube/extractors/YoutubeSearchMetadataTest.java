@@ -191,28 +191,71 @@ class YoutubeSearchMetadataTest {
     }
 
     @Test
-    void searchUsesTheShortsChannelWhenTheReelProvidesIt() throws Exception {
-        final StreamInfoItem item = (StreamInfoItem) search(shortWithReelHeader()).get(0);
-
+    void shortsInSearchShelvesKeepViewsSeparateFromAgeAndChannel() throws Exception {
+        final var item = (StreamInfoItem) search("""
+                {"gridShelfViewModel": {"contents": [%s]}}
+                """.formatted(shortWithReelHeader())).get(0);
+        assertEquals(2_400_000, item.getViewCount());
         assertEquals("Mississippi Hippie", item.getUploaderName());
         assertEquals("UCabcdefghijklmnopqrstuv", item.getUploaderId());
         assertTrue(item.isShortFormContent());
     }
 
     @Test
-    void searchLeavesTheBylineEmptyWhenTheLockupHasNoChannel() throws Exception {
-        final StreamInfoItem item = (StreamInfoItem) search("""
+    void shortsSearchHandlesBothMetadataFormatsAndMissingCounts() throws Exception {
+        for (final var example : Map.of("6.8M views", 6_800_000L, "342K views · 2d ago", 342_000L,
+                "1,203,331 views", 1_203_331L, "1 view", 1L, "No views", 0L,
+                "Akukho ukubukwa", 0L, "7 days ago", -1L, "✪ Members for 2 years", -1L,
+                "3:25", -1L, "Channel 42", -1L).entrySet()) {
+            for (final String format : List.of(
+                    "\"secondRow\":{\"metadataParts\":[{\"text\":{\"content\":\"%s\"}}]}",
+                    "\"secondaryText\":{\"content\":\"%s\"}")) {
+                assertEquals(example.getValue().longValue(),
+                        shortInSearch(format.formatted(example.getKey()), "").getViewCount(),
+                        example.getKey());
+            }
+        }
+    }
+
+    @Test
+    void shortsSearchFallsBackWithoutTreatingTitleNumbersAsViews() throws Exception {
+        assertEquals(1_200_000, shortInSearch("""
+                "secondRow":{"metadataParts":[{"text":{"content":"1,2\u00a0M\u00a0views"}}]},
+                "secondaryText":{"content":"3 views"}
+                """, "Song 1998, 4 views - play Short").getViewCount());
+        assertEquals(785_000, shortInSearch("""
+                "secondRow":{"metadataParts":[{"text":{"content":"1 day ago"}}]},
+                "secondaryText":{"content":"785K views"}
+                """, "").getViewCount());
+        assertEquals(342_000, shortInSearch("",
+                "Song 1998, 342 thousand views, 2 days ago - play Short").getViewCount());
+        assertEquals(-1, shortInSearch("",
+                "Song 1998, 2 days ago - play Short").getViewCount());
+        assertEquals(-1, shortInSearch("",
+                "Song 1998 remix with 5 million views - play Short").getViewCount());
+    }
+
+    private static StreamInfoItem shortInSearch(final String metadata, final String accessibility)
+            throws Exception {
+        return (StreamInfoItem) search("""
                 {"shortsLockupViewModel": {
-                  "overlayMetadata": {"primaryText": {"content": "Another Short"}},
+                  "overlayMetadata": {"primaryText": {"content": "Song 1998"}%s},
+                  "accessibilityText": "%s",
                   "thumbnail": {"sources": [{"url": "https://i.ytimg.com/vi/examPL00002/hqdefault.jpg"}]},
                   "onTap": {"innertubeCommand": {
                     "commandMetadata": {"webCommandMetadata": {"url": "/shorts/examPL00002"}},
                     "reelWatchEndpoint": {"videoId": "examPL00002"}
                   }}
                 }}
-                """).get(0);
+                """.formatted(metadata.isEmpty() ? "" : ", " + metadata, accessibility)).get(0);
+    }
+
+    @Test
+    void searchLeavesTheBylineEmptyWhenTheLockupHasNoChannel() throws Exception {
+        final StreamInfoItem item = shortInSearch("", "");
 
         assertEquals("", item.getUploaderName());
+        assertEquals(-1, item.getViewCount());
     }
 
     @Test
@@ -356,7 +399,13 @@ class YoutubeSearchMetadataTest {
     private static String shortWithReelHeader() {
         return """
                 {"shortsLockupViewModel": {
-                  "overlayMetadata": {"primaryText": {"content": "Just Be Confident and Stand Tall!"}},
+                  "overlayMetadata": {
+                    "primaryText": {"content": "Just Be Confident and Stand Tall!"},
+                    "secondRow": {"metadataParts": [
+                      {"text": {"content": "Channel 42"}},
+                      {"text": {"content": "2.4M ukubukwa · 6 days ago"}}
+                    ]}
+                  },
                   "thumbnail": {"sources": [{"url": "https://i.ytimg.com/vi/eXamp1e0001/hqdefault.jpg"}]},
                   "onTap": {"innertubeCommand": {
                     "commandMetadata": {"webCommandMetadata": {"url": "/shorts/eXamp1e0001"}},
