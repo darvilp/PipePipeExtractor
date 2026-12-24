@@ -59,9 +59,12 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -368,25 +371,30 @@ YoutubeParsingHelper {
         }
     }
 
-    private static final Pattern LOCALIZED_SCHEDULED_DATE_PATTERN =
-            Pattern.compile("\\d{1,2}/\\d{1,2}/\\d{2,4}\\s+\\d{1,2}:\\d{2}");
+    // YouTube sometimes prefixes the scheduled time with localized text.
+    private static final Pattern LOCALIZED_SCHEDULED_DATE_PATTERN = Pattern.compile(
+            "(?<!\\d)(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}/(?:\\d{4}|\\d{2}))"
+                    + "[\\s\\p{Zs}]+(\\d{1,2}:\\d{2})(?![\\d:])");
+    private static final DateTimeFormatter SCHEDULED_DATE_FORMATTER = DateTimeFormatter
+            .ofPattern("[uuuu-MM-dd][M/d/uuuu][M/d/uu] H:mm", Locale.US)
+            .withResolverStyle(ResolverStyle.STRICT);
 
     public static OffsetDateTime parseDateFrom(final String textualUploadDate)
             throws ParsingException {
+        if (textualUploadDate == null) {
+            throw new ParsingException("Missing upload date");
+        }
         try {
             return OffsetDateTime.parse(textualUploadDate);
         } catch (final DateTimeParseException e) {
             try {
                 return LocalDate.parse(textualUploadDate).atStartOfDay().atOffset(ZoneOffset.UTC);
             } catch (final DateTimeParseException e1) {
-                final java.util.regex.Matcher m =
-                        LOCALIZED_SCHEDULED_DATE_PATTERN.matcher(textualUploadDate);
-                if (m.find()) {
+                final Matcher matcher = LOCALIZED_SCHEDULED_DATE_PATTERN.matcher(textualUploadDate);
+                if (matcher.find()) {
                     try {
-                        return java.time.LocalDateTime.parse(m.group(),
-                                java.time.format.DateTimeFormatter.ofPattern(
-                                        "M/d/yy HH:mm", Locale.US))
-                                .atOffset(ZoneOffset.UTC);
+                        return LocalDateTime.parse(matcher.group(1) + " " + matcher.group(2),
+                                SCHEDULED_DATE_FORMATTER).atOffset(ZoneOffset.UTC);
                     } catch (final DateTimeParseException e2) {
                         // fall through
                     }
