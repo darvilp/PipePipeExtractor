@@ -18,16 +18,15 @@ import java.util.Arrays;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public class BilibiliWebSocketClient {
     private final String token;
-    WrappedWebSocketClient webSocketClient;
+    volatile WrappedWebSocketClient webSocketClient;
     long id;
-    private final AtomicBoolean shouldStop = new AtomicBoolean(false);
+    private boolean shouldStop;
 
     private final ArrayList<JsonObject> messages  = new ArrayList<>();
 
@@ -63,21 +62,33 @@ public class BilibiliWebSocketClient {
 
         @Override
         public void onOpen(ServerHandshake handshakedata) {
-            try {
-                send(encode(authPacket(), 7));
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-            executor = Executors.newSingleThreadScheduledExecutor();
-            executor.scheduleAtFixedRate(() -> {
-                try {
-                    while (!shouldStop.get()) {
-                        send(encode("",2));
-                    }
-                } catch (IOException e) {
-                    e.printStackTrace();
+            synchronized (BilibiliWebSocketClient.this) {
+                if (shouldStop || webSocketClient != this || !isOpen()) {
+                    close();
+                    return;
                 }
-            }, 30000, 30000, TimeUnit.MILLISECONDS);
+                try {
+                    send(encode(authPacket(), 7));
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+                stopTimer();
+                executor = Executors.newSingleThreadScheduledExecutor();
+                executor.scheduleWithFixedDelay(this::sendHeartbeat, 30, 30, TimeUnit.SECONDS);
+            }
+        }
+
+        void sendHeartbeat() {
+            synchronized (BilibiliWebSocketClient.this) {
+                if (executor == null || shouldStop || webSocketClient != this || !isOpen()) {
+                    return;
+                }
+                try {
+                    send(encode("", 2));
+                } catch (IOException e) {
+                    onError(e);
+                }
+            }
         }
 
         @Override
@@ -122,14 +133,14 @@ public class BilibiliWebSocketClient {
 
         @Override
         public void onClose(int code, String reason, boolean remote) {
-            System.out.println(code);
-            if(code != -1 && !shouldStop.get()){
+            stopTimer();
+            if (code != -1) {
                 try {
-                    wrappedReconnect();
+                    reconnectIfCurrent(this);
                 } catch (URISyntaxException e) {
                     throw new RuntimeException(e);
                 } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
+                    Thread.currentThread().interrupt();
                 }
             }
         }
@@ -139,12 +150,12 @@ public class BilibiliWebSocketClient {
             System.out.println(ex.fillInStackTrace());
         }
         public void stopTimer() {
-            try {
-                executor.shutdown();
-            } catch (Exception ignored){
-
+            synchronized (BilibiliWebSocketClient.this) {
+                if (executor != null) {
+                    executor.shutdownNow();
+                    executor = null;
+                }
             }
-
         }
     }
     public BilibiliWebSocketClient(long id, String token) throws URISyntaxException {
@@ -157,14 +168,23 @@ public class BilibiliWebSocketClient {
         return webSocketClient;
     }
     public void wrappedReconnect() throws URISyntaxException, InterruptedException {
-        // disconnect() sets this flag to keep onClose from reconnecting on the intentional close.
-        // A reconnect requested after that (e.g. when playback of a live stream resumes) has to
-        // clear it again, otherwise the new socket would never send the keep-alive packets and
-        // would never reconnect on its own either.
-        shouldStop.set(false);
-        webSocketClient.stopTimer();
-        webSocketClient = new WrappedWebSocketClient();
-        webSocketClient.connectBlocking();
+        reconnectIfCurrent(null);
+    }
+
+    private void reconnectIfCurrent(WrappedWebSocketClient closed)
+            throws URISyntaxException, InterruptedException {
+        final WrappedWebSocketClient replacement;
+        synchronized (this) {
+            // A late close from an old connection must not replace a newer socket.
+            if (closed != null && (closed != webSocketClient || shouldStop)) {
+                return;
+            }
+            shouldStop = false;
+            webSocketClient.stopTimer();
+            replacement = new WrappedWebSocketClient();
+            webSocketClient = replacement;
+        }
+        replacement.connectBlocking();
     }
     public ArrayList<JsonObject> getMessages() {
         ArrayList<JsonObject> temp = (ArrayList<JsonObject>) messages.clone();
@@ -172,8 +192,12 @@ public class BilibiliWebSocketClient {
         return temp;
     }
     public void disconnect(){
-        shouldStop.set(true);
-        webSocketClient.closeConnection(-1, "Scheduled terminate");
-        webSocketClient.stopTimer();
+        final WrappedWebSocketClient current;
+        synchronized (this) {
+            shouldStop = true;
+            current = webSocketClient;
+            current.stopTimer();
+        }
+        current.closeConnection(-1, "Scheduled terminate");
     }
 }
