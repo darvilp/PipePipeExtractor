@@ -9,6 +9,8 @@ import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.StreamingService;
 import org.schabi.newpipe.extractor.downloader.Request;
+import org.schabi.newpipe.extractor.downloader.CancellableCall;
+import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.exceptions.AntiBotException;
@@ -22,6 +24,11 @@ import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.HttpUrl;
 
@@ -31,22 +38,107 @@ public final class SponsorBlockExtractorHelper {
     private SponsorBlockExtractorHelper() {
     }
 
+    private static final Semaphore REQUESTS = new Semaphore(6);
+    private static final ScheduledThreadPoolExecutor DEADLINES =
+            new ScheduledThreadPoolExecutor(1, task -> {
+                final Thread timer = new Thread(task, "SponsorBlock-deadline");
+                timer.setDaemon(true);
+                return timer;
+            });
+    static {
+        DEADLINES.setRemoveOnCancelPolicy(true);
+    }
+
+    public static CompletableFuture<SponsorBlockSegment[]> getSegmentsAsync(
+            final StreamExtractor extractor, final SponsorBlockApiSettings settings) {
+        try {
+            final String url = segmentsUrl(extractor, settings);
+            if (url != null) {
+                return requestSegments(NewPipe.getDownloader(), url, videoId(extractor),
+                        extractor.getServiceId(), getApiUrl(extractor.getServiceId(), settings), 3000);
+            }
+        } catch (final Exception ignored) {
+            // Optional metadata must never prevent playback.
+        }
+        return CompletableFuture.completedFuture(new SponsorBlockSegment[0]);
+    }
+
+    static CompletableFuture<SponsorBlockSegment[]> requestSegments(
+            final Downloader downloader, final String url, final String id,
+            final int serviceId, final String apiUrl, final long timeoutMillis) {
+        // Skip speculative loads under pressure instead of queuing behind expired requests.
+        if (!REQUESTS.tryAcquire()) {
+            return CompletableFuture.completedFuture(new SponsorBlockSegment[0]);
+        }
+        final CompletableFuture<SponsorBlockSegment[]> result = new CompletableFuture<>();
+        final ScheduledFuture<?> deadline = DEADLINES.schedule(
+                () -> result.cancel(false), timeoutMillis, TimeUnit.MILLISECONDS);
+        result.whenComplete((segments, error) -> {
+            deadline.cancel(false);
+            REQUESTS.release();
+        });
+        try {
+            final CancellableCall call = downloader.executeAsync(
+                    httpsRequest(Request.newBuilder().get(url), isBiliBili(serviceId)),
+                    new Downloader.AsyncCallback() {
+                        @Override
+                        public void onSuccess(final Response response) {
+                            if (result.isDone()) return;
+                            try {
+                                result.complete(parseSegments(response.responseBody(), id, serviceId, apiUrl));
+                            } catch (final Exception error) {
+                                onError(error);
+                            }
+                        }
+
+                        @Override
+                        public void onError(final Exception error) {
+                            result.complete(new SponsorBlockSegment[0]);
+                        }
+                    });
+            result.whenComplete((segments, error) -> {
+                if (result.isCancelled()) call.cancel();
+            });
+        } catch (final Exception error) {
+            result.complete(new SponsorBlockSegment[0]);
+        }
+        return result;
+    }
+
     public static SponsorBlockSegment[] getSegments(final StreamExtractor extractor,
                                                     final SponsorBlockApiSettings apiSettings)
+            throws UnsupportedEncodingException, ParsingException {
+        final String url = segmentsUrl(extractor, apiSettings);
+        if (url == null) return new SponsorBlockSegment[0];
+        try {
+            final int serviceId = extractor.getServiceId();
+            final String body = executeHttps(Request.newBuilder().get(url), isBiliBili(serviceId))
+                    .responseBody();
+            return parseSegments(body, videoId(extractor), serviceId, getApiUrl(serviceId, apiSettings));
+        } catch (final AntiBotException | IOException | JsonParserException ignored) {
+            return new SponsorBlockSegment[0];
+        }
+    }
+
+    private static String videoId(final StreamExtractor extractor) throws ParsingException {
+        return extractor.getId().split("\\?", 2)[0];
+    }
+
+    private static String segmentsUrl(final StreamExtractor extractor,
+                                      final SponsorBlockApiSettings apiSettings)
             throws UnsupportedEncodingException, ParsingException {
         if (!extractor.getService().getServiceInfo()
                 .getMediaCapabilities()
                 .contains(StreamingService.ServiceInfo.MediaCapability.SPONSORBLOCK)) {
-            return new SponsorBlockSegment[0];
+            return null;
         }
 
         final int serviceId = extractor.getServiceId();
         final String apiUrl = getApiUrl(serviceId, apiSettings);
         if (apiUrl.isEmpty()) {
-            return new SponsorBlockSegment[0];
+            return null;
         }
-        String videoId = extractor.getId();
-        videoId = videoId.split("\\?")[0];
+        final String videoId = videoId(extractor);
 
         final ArrayList<String> categoryParamList = new ArrayList<>();
 
@@ -85,7 +177,7 @@ public final class SponsorBlockExtractorHelper {
         }
 
         if (categoryParamList.isEmpty()) {
-            return new SponsorBlockSegment[0];
+            return null;
         }
 
         final String categoryParams = Utils.encodeUrlUtf8(
@@ -97,39 +189,29 @@ public final class SponsorBlockExtractorHelper {
         try {
             videoIdHash = Utils.toSha256(videoId);
         } catch (NoSuchAlgorithmException e) {
-            return new SponsorBlockSegment[0];
+            return null;
         }
 
         final boolean biliBili = isBiliBili(serviceId);
         // bsbsb.top (BiliBili SponsorBlock) rejects unknown query parameters,
         // while sponsor.ajay.app requires the userAgent one.
-        final String url = apiUrl + "skipSegments/" + videoIdHash.substring(0, 4)
+        return apiUrl + "skipSegments/" + videoIdHash.substring(0, 4)
                 + "?categories=" + categoryParams
                 + "&actionTypes=" + actionParams
                 + (biliBili ? "" : "&userAgent=Mozilla/5.0");
+    }
 
-        JsonArray responseArray = null;
-
-        try {
-            final String responseBody = executeHttps(Request.newBuilder().get(url), biliBili)
-                    .responseBody();
-
-            responseArray = JsonParser.array().from(responseBody);
-        } catch (AntiBotException | IOException | JsonParserException e) {
-            // ignored
-        }
-
-        if (responseArray == null) {
-            return new SponsorBlockSegment[0];
-        }
-
+    private static SponsorBlockSegment[] parseSegments(final String body, final String videoId,
+                                                        final int serviceId, final String apiUrl)
+            throws JsonParserException {
+        final JsonArray responseArray = JsonParser.array().from(body);
         final ArrayList<SponsorBlockSegment> result = new ArrayList<>();
 
         for (final Object obj1 : responseArray) {
             final JsonObject jObj1 = (JsonObject) obj1;
 
             final String responseVideoId = jObj1.getString("videoID");
-            if (!responseVideoId.equals(videoId)) {
+            if (!videoId.equals(responseVideoId)) {
                 continue;
             }
 
@@ -244,6 +326,11 @@ public final class SponsorBlockExtractorHelper {
 
     private static Response executeHttps(final Request.Builder request, final boolean biliBili)
             throws IOException, AntiBotException {
+        return NewPipe.getDownloader().execute(httpsRequest(request, biliBili));
+    }
+
+    private static Request httpsRequest(final Request.Builder request, final boolean biliBili)
+            throws IOException {
         final Request built = request
                 .headers(biliBili ? BilibiliService.getSponsorBlockHeaders() : null)
                 .localization(Localization.DEFAULT)
@@ -253,7 +340,7 @@ public final class SponsorBlockExtractorHelper {
         if (url == null || !url.isHttps()) {
             throw new IOException("SponsorBlock requires an HTTPS URL");
         }
-        return NewPipe.getDownloader().execute(built);
+        return built;
     }
 
     public static String getApiUrl(StreamInfo streamInfo) {

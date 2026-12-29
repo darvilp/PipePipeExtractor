@@ -5,39 +5,84 @@ import com.grack.nanojson.JsonParser;
 import com.grack.nanojson.JsonParserException;
 
 import org.java_websocket.client.WebSocketClient;
+import org.java_websocket.drafts.Draft_6455;
 import org.java_websocket.handshake.ServerHandshake;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 public class BilibiliWebSocketClient {
+    private static final ScheduledThreadPoolExecutor TIMERS = new ScheduledThreadPoolExecutor(1, task -> {
+        final Thread thread = new Thread(task, "BilibiliChat");
+        thread.setDaemon(true);
+        return thread;
+    });
+    static {
+        TIMERS.setRemoveOnCancelPolicy(true);
+    }
+    private static final int MAX_PENDING = 300;
     private final String token;
-    WrappedWebSocketClient webSocketClient;
+    volatile WrappedWebSocketClient webSocketClient;
     long id;
-    private final AtomicBoolean shouldStop = new AtomicBoolean(false);
+    private boolean shouldStop;
 
-    private final ArrayList<JsonObject> messages  = new ArrayList<>();
+    private final ArrayDeque<JsonObject> messages = new ArrayDeque<>();
 
     public class WrappedWebSocketClient extends WebSocketClient {
-        private ScheduledExecutorService executor;
+        private ScheduledFuture<?> timer;
+        private boolean started;
 
         public WrappedWebSocketClient() throws URISyntaxException {
-            super(new URI("wss://broadcastlv.chat.bilibili.com/sub"), BilibiliService.getWebSocketHeaders());
-            this.setConnectionLostTimeout(0);
+            super(new URI("wss://broadcastlv.chat.bilibili.com/sub"), new Draft_6455(),
+                    BilibiliService.getWebSocketHeaders(), 15_000);
+            setConnectionLostTimeout(0);
+            setDnsResolver(uri -> {
+                // Cancellation may precede creation of the socket on the connect thread.
+                synchronized (BilibiliWebSocketClient.this) {
+                    if (shouldStop || webSocketClient != this) {
+                        throw new UnknownHostException("Chat disconnected");
+                    }
+                }
+                return InetAddress.getByName(uri.getHost());
+            });
         }
+
+        private void startConnection() {
+            if (started || isOpen()) return;
+            started = true;
+            timer = TIMERS.schedule(() -> {
+                if (!isOpen()) terminate();
+            }, 15, TimeUnit.SECONDS);
+            // Java-WebSocket performs DNS, TCP and the handshake on its connect/read thread.
+            connect();
+        }
+
+        private void terminate() {
+            closeConnection(-1, "Scheduled terminate");
+            // Before the handshake there may be no writer thread to close a blocked socket.
+            final Socket socket = getSocket();
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                    // Already closed.
+                }
+            }
+        }
+
         public byte[] encode(String data, int op) throws IOException {
             byte[] dataByte = data.getBytes(StandardCharsets.UTF_8);
             int length = dataByte.length;
@@ -63,21 +108,32 @@ public class BilibiliWebSocketClient {
 
         @Override
         public void onOpen(ServerHandshake handshakedata) {
-            try {
-                send(encode(authPacket(), 7));
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-            executor = Executors.newSingleThreadScheduledExecutor();
-            executor.scheduleAtFixedRate(() -> {
-                try {
-                    while (!shouldStop.get()) {
-                        send(encode("",2));
-                    }
-                } catch (IOException e) {
-                    e.printStackTrace();
+            synchronized (BilibiliWebSocketClient.this) {
+                if (shouldStop || webSocketClient != this || !isOpen()) {
+                    close();
+                    return;
                 }
-            }, 30000, 30000, TimeUnit.MILLISECONDS);
+                try {
+                    send(encode(authPacket(), 7));
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+                stopTimer();
+                timer = TIMERS.scheduleWithFixedDelay(this::sendHeartbeat, 30, 30, TimeUnit.SECONDS);
+            }
+        }
+
+        void sendHeartbeat() {
+            synchronized (BilibiliWebSocketClient.this) {
+                if (timer == null || shouldStop || webSocketClient != this || !isOpen()) {
+                    return;
+                }
+                try {
+                    send(encode("", 2));
+                } catch (IOException e) {
+                    onError(e);
+                }
+            }
         }
 
         @Override
@@ -87,6 +143,7 @@ public class BilibiliWebSocketClient {
 
         @Override
         public void onMessage(ByteBuffer byteBuffer) {
+            if (webSocketClient != this || byteBuffer.remaining() < 16) return;
             byte[] data = byteBuffer.array();
             int op = readInt(data,8,4);
             if(op != 5){
@@ -94,7 +151,7 @@ public class BilibiliWebSocketClient {
             }
             int type = readInt(data, 6,2);
             byte[] body = Arrays.copyOfRange(data, 16, data.length);
-            String rawJson = null;
+            final String rawJson;
             if(type == 0){
                 rawJson = new String(body);
             } else if (type == 2) {
@@ -105,6 +162,8 @@ public class BilibiliWebSocketClient {
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }
+            } else {
+                return;
             }
             final String regex = "[\\x00-\\x1f]+";
 
@@ -113,7 +172,13 @@ public class BilibiliWebSocketClient {
                 JsonObject result = null;
                 try{
                     result = JsonParser.object().from(group);
-                    messages.add(result);
+                    final String cmd = result.getString("cmd", "");
+                    if (!cmd.equals("DANMU_MSG") && !cmd.contains("SUPER_CHAT_MESSAGE")) continue;
+                    synchronized (BilibiliWebSocketClient.this) {
+                        if (shouldStop || webSocketClient != this) return;
+                        if (messages.size() == MAX_PENDING) messages.removeFirst();
+                        messages.addLast(result);
+                    }
                 } catch (JsonParserException ignored) {
 
                 }
@@ -122,13 +187,11 @@ public class BilibiliWebSocketClient {
 
         @Override
         public void onClose(int code, String reason, boolean remote) {
-            System.out.println(code);
-            if(code != -1 && !shouldStop.get()){
+            stopTimer();
+            if (code != -1) {
                 try {
-                    wrappedReconnect();
+                    reconnectIfCurrent(this);
                 } catch (URISyntaxException e) {
-                    throw new RuntimeException(e);
-                } catch (InterruptedException e) {
                     throw new RuntimeException(e);
                 }
             }
@@ -139,12 +202,12 @@ public class BilibiliWebSocketClient {
             System.out.println(ex.fillInStackTrace());
         }
         public void stopTimer() {
-            try {
-                executor.shutdown();
-            } catch (Exception ignored){
-
+            synchronized (BilibiliWebSocketClient.this) {
+                if (timer != null) {
+                    timer.cancel(false);
+                    timer = null;
+                }
             }
-
         }
     }
     public BilibiliWebSocketClient(long id, String token) throws URISyntaxException {
@@ -156,24 +219,35 @@ public class BilibiliWebSocketClient {
     public WrappedWebSocketClient getWebSocketClient() {
         return webSocketClient;
     }
-    public void wrappedReconnect() throws URISyntaxException, InterruptedException {
-        // disconnect() sets this flag to keep onClose from reconnecting on the intentional close.
-        // A reconnect requested after that (e.g. when playback of a live stream resumes) has to
-        // clear it again, otherwise the new socket would never send the keep-alive packets and
-        // would never reconnect on its own either.
-        shouldStop.set(false);
-        webSocketClient.stopTimer();
-        webSocketClient = new WrappedWebSocketClient();
-        webSocketClient.connectBlocking();
+    public void wrappedReconnect() throws URISyntaxException {
+        reconnectIfCurrent(null);
     }
-    public ArrayList<JsonObject> getMessages() {
-        ArrayList<JsonObject> temp = (ArrayList<JsonObject>) messages.clone();
+
+    private synchronized void reconnectIfCurrent(WrappedWebSocketClient closed)
+            throws URISyntaxException {
+        if (closed != null && (closed != webSocketClient || shouldStop)) return;
+        if (closed != null || shouldStop || webSocketClient.isClosed()) {
+            webSocketClient.stopTimer();
+            webSocketClient = new WrappedWebSocketClient();
+        }
+        shouldStop = false;
+        webSocketClient.startConnection();
+    }
+
+    public synchronized ArrayList<JsonObject> getMessages() {
+        if (!shouldStop) webSocketClient.startConnection();
+        final ArrayList<JsonObject> batch = new ArrayList<>(messages);
         messages.clear();
-        return temp;
+        return batch;
     }
-    public void disconnect(){
-        shouldStop.set(true);
-        webSocketClient.closeConnection(-1, "Scheduled terminate");
+
+    public synchronized void disconnect() {
+        if (shouldStop) return;
+        shouldStop = true;
         webSocketClient.stopTimer();
+        messages.clear();
+        if (webSocketClient.started || webSocketClient.isOpen()) {
+            TIMERS.execute(webSocketClient::terminate);
+        }
     }
 }

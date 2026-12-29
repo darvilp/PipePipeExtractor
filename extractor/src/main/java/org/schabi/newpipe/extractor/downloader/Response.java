@@ -2,11 +2,10 @@ package org.schabi.newpipe.extractor.downloader;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-
-import okhttp3.ResponseBody;
 
 
 /**
@@ -16,7 +15,7 @@ public class Response {
     private final int responseCode;
     private final String responseMessage;
     private final Map<String, List<String>> responseHeaders;
-    private final String responseBody;
+    private String responseBody;
 
     private final byte[] rawResponseBody;
 
@@ -28,11 +27,21 @@ public class Response {
                     @Nullable final String responseBody,
                     final byte[] rawResponseBody,
                     @Nullable final String latestUrl) {
+        this(responseCode, responseMessage, responseHeaders, rawResponseBody, latestUrl);
+        this.responseBody = responseBody == null ? "" : responseBody;
+    }
+
+    /** A buffered response. Decode UTF-8 only if a consumer requests text. */
+    public Response(final int responseCode,
+                    final String responseMessage,
+                    @Nullable final Map<String, List<String>> responseHeaders,
+                    @Nullable final byte[] rawResponseBody,
+                    @Nullable final String latestUrl) {
         this.responseCode = responseCode;
         this.responseMessage = responseMessage;
         this.responseHeaders = responseHeaders == null ? Collections.emptyMap() : responseHeaders;
         this.rawResponseBody = rawResponseBody;
-        this.responseBody = responseBody == null ? "" : responseBody;
+        this.responseBody = rawResponseBody == null || rawResponseBody.length == 0 ? "" : null;
         this.latestUrl = latestUrl;
     }
 
@@ -53,7 +62,10 @@ public class Response {
     }
 
     @Nonnull
-    public String responseBody() {
+    public synchronized String responseBody() {
+        if (responseBody == null) {
+            responseBody = new String(rawResponseBody, StandardCharsets.UTF_8);
+        }
         return responseBody;
     }
 

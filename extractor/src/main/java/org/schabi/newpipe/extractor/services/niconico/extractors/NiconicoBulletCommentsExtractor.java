@@ -1,9 +1,8 @@
 package org.schabi.newpipe.extractor.services.niconico.extractors;
 
 import com.grack.nanojson.JsonObject;
-import org.schabi.newpipe.extractor.Page;
 import org.schabi.newpipe.extractor.StreamingService;
-import org.schabi.newpipe.extractor.bulletComments.BulletCommentsExtractor;
+import org.schabi.newpipe.extractor.bulletComments.PollingBulletCommentsExtractor;
 import org.schabi.newpipe.extractor.bulletComments.BulletCommentsInfoItem;
 import org.schabi.newpipe.extractor.bulletComments.BulletCommentsInfoItemsCollector;
 import org.schabi.newpipe.extractor.downloader.Downloader;
@@ -17,12 +16,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
-import java.util.concurrent.*;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class NiconicoBulletCommentsExtractor extends BulletCommentsExtractor {
+public class NiconicoBulletCommentsExtractor extends PollingBulletCommentsExtractor<Integer> {
 
     private JsonObject watch;
     @Nonnull
@@ -30,19 +30,16 @@ public class NiconicoBulletCommentsExtractor extends BulletCommentsExtractor {
     @Nonnull
     private final NiconicoCommentsCache commentsCache;
     private boolean isLive = true;
-    private ScheduledExecutorService executor;
-    private ScheduledFuture<?> future;
-    private String lastContinuation;
-    private final CopyOnWriteArrayList<byte[]> messages = new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<Integer> IDList= new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<String> URLList= new CopyOnWriteArrayList<>();
+    private static final Pattern SEGMENT_URL = Pattern.compile("https://[a-zA-Z0-9./_-]+");
+    private String threadServer;
+    private long startAt;
 
     public NiconicoBulletCommentsExtractor(
             final StreamingService service,
             final ListLinkHandler uiHandler,
             @Nonnull final NiconicoWatchDataCache watchDataCache,
             @Nonnull final NiconicoCommentsCache commentsCache) {
-        super(service, uiHandler);
+        super(service, uiHandler, 10);
         this.watchDataCache = watchDataCache;
         this.commentsCache = commentsCache;
     }
@@ -50,81 +47,38 @@ public class NiconicoBulletCommentsExtractor extends BulletCommentsExtractor {
     @Override
     public void onFetchPage(@Nonnull final Downloader downloader)
             throws IOException, ExtractionException {
-        if(watchDataCache.getThreadServer() == null){
-            isLive = false;
-            this.watch = watchDataCache.refreshAndGetWatchData(downloader, getId());
-            return;
+        threadServer = watchDataCache.getThreadServer();
+        isLive = threadServer != null;
+        if (!isLive) {
+            watch = watchDataCache.refreshAndGetWatchData(downloader, getId());
         }
-        executor = Executors.newSingleThreadScheduledExecutor();
-        future = executor.scheduleAtFixedRate(this::fetchMessage, 1000, 10000, TimeUnit.MILLISECONDS);
-    }
-
-    private void fetchMessage() {
-        if(watchDataCache.getThreadServer() == null){
-            return;
-        }
-        try {
-            byte[] response = getDownloader().get(watchDataCache.getThreadServer() + "?at=" + (System.currentTimeMillis() / 1000)).rawResponseBody();
-            try {
-//                List<String> segments = BulletComment.ADAPTER.decode(response).segments;
-                String urls = new String(response, StandardCharsets.UTF_8);
-                String urlPattern = "(https://).*?(?=[^a-zA-Z0-9./_-])";
-                Pattern pattern = Pattern.compile(urlPattern);
-                Matcher matcher = pattern.matcher(urls);
-                while (matcher.find()) {
-                    String url = matcher.group();
-                    if(url.contains("/segment/")) {
-                        new Thread(() -> {
-                            try {
-                                messages.addAll(decodeString(getDownloader().get(url).rawResponseBody()));
-                            } catch (IOException | AntiBotException e) {
-                                throw new RuntimeException(e);
-                            }
-                        }).start();
-                    }
-                }
-//                List<String> segments = BulletComment.ADAPTER.decode(response).segments;
-//                for (String segment : segments) {
-//                    response = getDownloader().get(segment).rawResponseBody();
-//                    messages.add(response);
-//                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        } catch (IOException | AntiBotException e) {
-            throw new RuntimeException(e);
-        }
+        startAt = watchDataCache.getStartAt();
     }
 
     @Override
-    public List<BulletCommentsInfoItem> getLiveMessages() throws ParsingException {
-        if(!isLive) {
-            return null;
-        }
-        final BulletCommentsInfoItemsCollector collector =
-                new BulletCommentsInfoItemsCollector(getServiceId());
-//        for(final byte[] s: messages) {
-//            try {
-//                List<BulletComment.MessageItem> decodeMessages = BulletComment.ADAPTER.decode(s).items;
-//                for (final BulletComment.MessageItem message : decodeMessages) {
-//                    collector.commit(new NiconicoBulletCommentsNewInfoItemExtractor(message));
-//                }
-//            } catch (IOException e) {
-//                throw new RuntimeException(e);
-//            }
-//        }
-        for (final byte[] s: messages) {
-            int id = decodeVarInt(s, (byte) 0x40);
-            if(id == -1) {
-                continue;
-            }
-            if (!IDList.contains(id)) {
-                collector.commit(new NiconicoBulletCommentsNewInfoItemExtractor(s, watchDataCache.getStartAt()));
-                IDList.add(id);
+    protected void fetchMessages(final long request) throws IOException, AntiBotException {
+        final byte[] response = getDownloader().get(threadServer + "?at="
+                + (System.currentTimeMillis() / 1000)).rawResponseBody();
+        final Matcher matcher = SEGMENT_URL.matcher(new String(response, StandardCharsets.UTF_8));
+        // An open segment can grow between polls. Deduplicate URLs per response and fetch
+        // serially on the poll worker so a URL can never have two requests in flight.
+        final Set<String> urls = new HashSet<>();
+        while (isCurrent(request) && matcher.find()) {
+            final String url = matcher.group();
+            if (!url.contains("/segment/") || !urls.add(url)) continue;
+            try {
+                final byte[] segment = getDownloader().get(url).rawResponseBody();
+                for (final byte[] item : decodeString(segment)) {
+                    if (!isCurrent(request)) return;
+                    final int id = decodeVarInt(item, (byte) 0x40);
+                    if (id != -1) {
+                        offer(request, id, new NiconicoBulletCommentsNewInfoItemExtractor(item, startAt));
+                    }
+                }
+            } catch (IOException | AntiBotException ignored) {
+                // An unavailable segment does not invalidate the remaining URLs.
             }
         }
-        messages.clear();
-        return new InfoItemsPage<>(collector, null).getItems();
     }
 
     @Nonnull
@@ -133,37 +87,19 @@ public class NiconicoBulletCommentsExtractor extends BulletCommentsExtractor {
             throws IOException, ExtractionException {
         final BulletCommentsInfoItemsCollector collector =
                 new BulletCommentsInfoItemsCollector(getServiceId());
-        if(getId().contains("live.nicovideo.jp")){
+        if (isLive || getId().contains("live.nicovideo.jp")) {
             return new InfoItemsPage<>(collector, null);
         }
         for (final JsonObject comment : commentsCache
                 .getComments(watch, getDownloader(), getId())) {
-            collector.commit(new NiconicoBulletCommentsInfoItemExtractor(comment, getUrl(), watchDataCache.getStartAt(), false));
+            collector.commit(new NiconicoBulletCommentsInfoItemExtractor(comment, getUrl(), startAt, false));
         }
         return new InfoItemsPage<>(collector, null);
     }
 
     @Override
-    public InfoItemsPage<BulletCommentsInfoItem> getPage(final Page page)
-            throws IOException, ExtractionException {
-        return null;
-    }
-    @Override
     public boolean isLive() {
         return isLive;
-    }
-
-    @Override
-    public void disconnect() {
-        if(future != null && !future.isCancelled()){
-            future.cancel(true);
-        }
-    }
-    @Override
-    public void reconnect() {
-        if(!isDisabled() && future != null && future.isCancelled()){
-            future = executor.scheduleAtFixedRate(this::fetchMessage, 1000, 10000, TimeUnit.MILLISECONDS);
-        }
     }
 
     /*
@@ -191,6 +127,7 @@ public class NiconicoBulletCommentsExtractor extends BulletCommentsExtractor {
             position++;
         }
 
+        if (position == data.length || position - start >= 5) return -1;
         int result = 0;
         for (int i = 0; i < position + 1 - start; i++) {
             result |= (data[start + i] & 0x7f) << (i * 7);

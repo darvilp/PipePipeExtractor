@@ -9,11 +9,9 @@ import com.grack.nanojson.JsonObject;
 import com.grack.nanojson.JsonParser;
 import com.grack.nanojson.JsonWriter;
 
-import org.schabi.newpipe.extractor.Page;
 import org.schabi.newpipe.extractor.StreamingService;
-import org.schabi.newpipe.extractor.bulletComments.BulletCommentsExtractor;
+import org.schabi.newpipe.extractor.bulletComments.PollingBulletCommentsExtractor;
 import org.schabi.newpipe.extractor.bulletComments.BulletCommentsInfoItem;
-import org.schabi.newpipe.extractor.bulletComments.BulletCommentsInfoItemsCollector;
 import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.ParsingException;
@@ -21,49 +19,33 @@ import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler;
 import org.schabi.newpipe.extractor.localization.ContentCountry;
 import org.schabi.newpipe.extractor.localization.Localization;
 import org.schabi.newpipe.extractor.services.youtube.WatchDataCache;
-import org.schabi.newpipe.extractor.services.youtube.YoutubeBulletCommentPair;
 import org.schabi.newpipe.extractor.stream.StreamType;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.*;
 import java.util.regex.Pattern;
 
 import javax.annotation.Nonnull;
 
-public class YoutubeBulletCommentsExtractor extends BulletCommentsExtractor {
-    private final boolean shoudldBeLive;
-    private JsonObject data;
-    private String key;
-    private StreamType streamType;
-    private ScheduledExecutorService executor;
-    private final CopyOnWriteArrayList<YoutubeBulletCommentPair> messages = new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<YoutubeBulletCommentPair> SuperChatMessages = new CopyOnWriteArrayList<>();
+public class YoutubeBulletCommentsExtractor extends PollingBulletCommentsExtractor<String> {
+    private final boolean shouldBeLive;
     private String lastContinuation;
-    private ScheduledFuture<?> future;
     private boolean disabled = false;
     private long currentPlayPosition = 0;
     private long lastPlayPosition = 0;
     private final boolean isLiveStream;
     private final long startTime;
-    private final String[] continuationKeyTexts = new String[]{
-            "timedContinuationData", "invalidationContinuationData"
-//           , "playerSeekContinuationData" , "liveChatReplayContinuationData"
-    };
-    private final CopyOnWriteArrayList<String> IDList= new CopyOnWriteArrayList<>();
-    private boolean shouldSkipFetch = false;
+    private static final String[] CONTINUATIONS = {"timedContinuationData", "invalidationContinuationData"};
 
     public YoutubeBulletCommentsExtractor(StreamingService service, ListLinkHandler uiHandler, WatchDataCache watchDataCache) throws ExtractionException {
-        super(service, uiHandler);
+        super(service, uiHandler, 1);
         if(watchDataCache.currentUrl.equals(uiHandler.getUrl())){
             isLiveStream = watchDataCache.streamType.equals(StreamType.LIVE_STREAM);
             startTime = watchDataCache.startAt;
-            shoudldBeLive = watchDataCache.shouldBeLive;
+            shouldBeLive = watchDataCache.shouldBeLive;
         } else if (watchDataCache.lastCurrentUrl.equals(uiHandler.getUrl())){
             isLiveStream = watchDataCache.lastStreamType.equals(StreamType.LIVE_STREAM);
             startTime = watchDataCache.lastStartAt;
-            shoudldBeLive = watchDataCache.lastShouldBeLive;
+            shouldBeLive = watchDataCache.lastShouldBeLive;
         } else {
             throw new ExtractionException("WatchDataCache of current url is not initialized");
         }
@@ -71,7 +53,7 @@ public class YoutubeBulletCommentsExtractor extends BulletCommentsExtractor {
 
     @Override
     public void onFetchPage(@Nonnull Downloader downloader) throws IOException, ExtractionException {
-        if (!shoudldBeLive && !isLiveStream) {
+        if (!shouldBeLive && !isLiveStream) {
             // never live, no chat
             disabled = true;
             return;
@@ -92,106 +74,69 @@ public class YoutubeBulletCommentsExtractor extends BulletCommentsExtractor {
         }
     }
 
-    private void fetchMessage(){
-        if(shouldSkipFetch){
-            shouldSkipFetch = false;
-            return ;
+    @Override
+    protected void fetchMessages(final long request) throws IOException, ExtractionException {
+        final String continuation;
+        final long position;
+        synchronized (this) {
+            if (lastPlayPosition == currentPlayPosition || lastContinuation == null) return;
+            continuation = lastContinuation;
+            position = currentPlayPosition;
         }
-        if(lastPlayPosition == currentPlayPosition){
-            return ; // should only happen when watching replay and user pauses
-            // we do not want to fetch the same message twice
-        }
-        if (lastContinuation == null ){
-            return;
-        }
-        try {
-            final byte[] json = JsonWriter.string(prepareDesktopJsonBuilder(Localization.DEFAULT,
-                            ContentCountry.DEFAULT)
-                            .value("continuation", lastContinuation)
-                            .object("currentPlayerState")
-                            .value("playerOffsetMs", String.valueOf(currentPlayPosition))
-                            .end()
-                            .done())
-                    .getBytes(UTF_8);
-            JsonObject result;
-            try{
-                result = getJsonPostResponse("live_chat/" +
-                        (isLiveStream? "get_live_chat":
-                                "get_live_chat_replay"), json, Localization.DEFAULT);
-            } catch (Exception e){
-                return;
-            }
 
-            JsonObject liveChatContinuation = result.getObject("continuationContents").getObject("liveChatContinuation");
-            JsonArray temp1 = liveChatContinuation
-                    .getArray("continuations");
-            JsonObject lastContinuationParent = temp1.getObject((!isLiveStream && temp1.size() == 2)?1:0);
-            if(isLiveStream){
-                for(String i: continuationKeyTexts){
-                    if(lastContinuationParent.has(i)){
-                        lastContinuation = lastContinuationParent.getObject(i).getString("continuation");
-                        break;
-                    }
-                    if(i.equals(continuationKeyTexts[1])){
-                        throw new ParsingException("Failed to get continuation data");
-                    }
-                }
-            } else {
-                lastContinuation = lastContinuationParent.getObject("playerSeekContinuationData")
-                        .getString("continuation");
-                if(lastContinuation == null){
-                    throw new ParsingException("Failed to get continuation data");
-                }
-            }
-
-            lastPlayPosition = currentPlayPosition;
-
-            JsonArray actions = liveChatContinuation.getArray("actions");
-            for(int i = 0; i < actions.size(); i++){
-                JsonObject item = isLiveStream?
-                        actions.getObject(i).getObject("addChatItemAction").getObject("item"):
-                        actions.getObject(i).getObject("replayChatItemAction")
-                                .getArray("actions").getObject(0)
-                                .getObject("addChatItemAction").getObject("item");
-                if(item.has("liveChatTextMessageRenderer")){
-                    JsonObject temp = item.getObject("liveChatTextMessageRenderer");
-                    String id = temp.getString("id");
-                    if(!IDList.contains(id)){
-                        messages.add(new YoutubeBulletCommentPair(temp, isLiveStream?
-                                -1 : Long.parseLong(actions.getObject(i).getObject("replayChatItemAction")
-                                .getString("videoOffsetTimeMsec"))));
-                        IDList.add(id);
-                    }
-                } else if (item.has("liveChatPaidMessageRenderer")) {
-                    JsonObject temp = item.getObject("liveChatPaidMessageRenderer");
-                    String id = temp.getString("id");
-                    if(!IDList.contains(id)){
-                        SuperChatMessages.add(new YoutubeBulletCommentPair(temp, isLiveStream?
-                                -1 : Long.parseLong(actions.getObject(i).getObject("replayChatItemAction")
-                                .getString("videoOffsetTimeMsec"))));
-                        IDList.add(id);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            // should never throw any exception as that will stop fetching and unable to reconnect
+        final byte[] json = JsonWriter.string(prepareDesktopJsonBuilder(Localization.DEFAULT,
+                        ContentCountry.DEFAULT)
+                        .value("continuation", continuation)
+                        .object("currentPlayerState")
+                        .value("playerOffsetMs", String.valueOf(position))
+                        .end()
+                        .done())
+                .getBytes(UTF_8);
+        final JsonObject result = getJsonPostResponse("live_chat/" +
+                (isLiveStream ? "get_live_chat" : "get_live_chat_replay"), json, Localization.DEFAULT);
+        final JsonObject chat = result.getObject("continuationContents").getObject("liveChatContinuation");
+        final JsonArray continuations = chat.getArray("continuations");
+        final JsonObject parent = continuations.getObject(!isLiveStream && continuations.size() == 2 ? 1 : 0);
+        final String next = nextContinuation(parent);
+        synchronized (this) {
+            if (!isCurrent(request)) return;
+            lastContinuation = next;
+            lastPlayPosition = position;
         }
+        final JsonArray actions = chat.getArray("actions");
+        for (int i = 0; i < actions.size() && isCurrent(request); i++) {
+            final JsonObject action = actions.getObject(i);
+            final JsonObject replay = action.getObject("replayChatItemAction");
+            final JsonObject item = (isLiveStream ? action : replay.getArray("actions").getObject(0))
+                    .getObject("addChatItemAction").getObject("item");
+            final boolean paid = item.has("liveChatPaidMessageRenderer");
+            if (!paid && !item.has("liveChatTextMessageRenderer")) continue;
+            final JsonObject renderer = item.getObject(paid
+                    ? "liveChatPaidMessageRenderer" : "liveChatTextMessageRenderer");
+            final long offset = isLiveStream ? -1 : Long.parseLong(replay.getString("videoOffsetTimeMsec"));
+            offer(request, renderer.getString("id"), paid
+                    ? new YoutubeSuperChatInfoItemExtractor(renderer, startTime, offset)
+                    : new YoutubeBulletCommentsInfoItemExtractor(renderer, startTime, offset));
+        }
+    }
+
+    private String nextContinuation(final JsonObject parent) throws ParsingException {
+        if (isLiveStream) {
+            for (final String key : CONTINUATIONS) {
+                final String next = parent.getObject(key).getString("continuation");
+                if (next != null) return next;
+            }
+        } else {
+            final String next = parent.getObject("playerSeekContinuationData").getString("continuation");
+            if (next != null) return next;
+        }
+        throw new ParsingException("Failed to get continuation data");
     }
 
     @Nonnull
     @Override
-    public InfoItemsPage<BulletCommentsInfoItem> getInitialPage() throws IOException, ExtractionException {
-        if(isDisabled()){
-            return null;
-        }
-        executor = Executors.newSingleThreadScheduledExecutor();
-        future = executor.scheduleAtFixedRate(this::fetchMessage, 1000, 1000, TimeUnit.MILLISECONDS);
-        return null;
-    }
-
-    @Override
-    public InfoItemsPage<BulletCommentsInfoItem> getPage(Page page) throws IOException, ExtractionException {
-        return null;
+    public InfoItemsPage<BulletCommentsInfoItem> getInitialPage() {
+        return InfoItemsPage.emptyPage();
     }
 
     @Override
@@ -200,53 +145,24 @@ public class YoutubeBulletCommentsExtractor extends BulletCommentsExtractor {
     }
 
     @Override
-    public List<BulletCommentsInfoItem> getLiveMessages() throws ParsingException {
-        final BulletCommentsInfoItemsCollector collector =
-                new BulletCommentsInfoItemsCollector(getServiceId());
-        for(YoutubeBulletCommentPair item: messages){
-            collector.commit(new YoutubeBulletCommentsInfoItemExtractor(item.getData(), startTime, item.getOffsetDuration()));
-        }
-        for(YoutubeBulletCommentPair item: SuperChatMessages){
-            collector.commit(new YoutubeSuperChatInfoItemExtractor(item.getData(), startTime, item.getOffsetDuration()));
-        }
-        messages.clear();
-        SuperChatMessages.clear();
-        return collector.getItems();
-    }
-
-    @Override
-    public void disconnect() {
-        if(future != null && !future.isCancelled()){
-            future.cancel(true);
-        }
-    }
-
-    @Override
-    public void reconnect() {
-        if(!isDisabled() && future != null && future.isCancelled()){
-            future = executor.scheduleAtFixedRate(this::fetchMessage, 1000, 1000, TimeUnit.MILLISECONDS);
-        }
-    }
-
-    @Override
     public boolean isDisabled() {
         return disabled;
     }
 
     @Override
-    public void setCurrentPlayPosition(long currentPlayPosition) {
+    public synchronized void setCurrentPlayPosition(long currentPlayPosition) {
         if(!this.isLiveStream && currentPlayPosition == 49) {  // 49 is -1 + 50, invalid and shouldn't set position or it will causing duplicate messages
             return;
         }
         if(this.currentPlayPosition > currentPlayPosition){
-            IDList.clear();
-            shouldSkipFetch = true;
+            clearMappingState();
         }
         this.currentPlayPosition = currentPlayPosition;
     }
 
     @Override
-    public void clearMappingState() {
-        IDList.clear();
+    public synchronized void clearMappingState() {
+        super.clearMappingState();
+        lastPlayPosition = Long.MIN_VALUE;
     }
 }
