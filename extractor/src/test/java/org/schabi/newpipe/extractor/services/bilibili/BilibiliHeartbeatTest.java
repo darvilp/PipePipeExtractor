@@ -3,6 +3,7 @@ package org.schabi.newpipe.extractor.services.bilibili;
 import org.junit.jupiter.api.Test;
 
 import java.net.URISyntaxException;
+import java.nio.ByteBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -32,6 +33,21 @@ class BilibiliHeartbeatTest {
                 throw new AssertionError("Repeated send in a single heartbeat");
             }
         }
+    }
+
+    @Test
+    void dropsStaleMessagesAndLimitsUnreadChat() throws Exception {
+        final BilibiliWebSocketClient client = new BilibiliWebSocketClient(1, "test");
+        final Socket old = new Socket(client);
+        final Socket current = new Socket(client);
+        client.webSocketClient = current;
+        final ByteBuffer packet = ByteBuffer.wrap(current.encode("{\"cmd\":\"DANMU_MSG\"}", 5));
+        packet.putShort(6, (short) 0); // Server sends uncompressed JSON with version zero.
+        old.onMessage(packet);
+        assertEquals(0, client.getMessages().size());
+        for (int i = 0; i < 400; i++) current.onMessage(packet);
+        assertEquals(300, client.getMessages().size());
+        assertEquals(0, client.getMessages().size());
     }
 
     @Test

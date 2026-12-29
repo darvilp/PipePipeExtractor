@@ -24,6 +24,7 @@ import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.schabi.newpipe.extractor.services.bilibili.BilibiliService.*;
@@ -50,9 +51,8 @@ public class BilibiliBulletCommentsExtractor extends BulletCommentsExtractor {
                 startTime = watchDataCache.getStartTime();
                 String token = new JSONObject(downloader.get(QUERY_DANMU_INFO_URL + roomId).responseBody()).getJSONObject("data").getString("token");
                 webSocketClient = new BilibiliWebSocketClient(roomId, token);
-                webSocketClient.getWebSocketClient().connectBlocking();
                 isLive = true;
-            } catch (URISyntaxException | InterruptedException e) {
+            } catch (URISyntaxException e) {
                 throw new RuntimeException(e);
             } catch (JSONException e) {
                 throw new ParsingException("Failed to connect to live chat", e);
@@ -66,9 +66,10 @@ public class BilibiliBulletCommentsExtractor extends BulletCommentsExtractor {
 
     @Override
     public List<BulletCommentsInfoItem> getLiveMessages() {
+        final ArrayList<JsonObject> messages = webSocketClient.getMessages();
+        if (messages.isEmpty()) return Collections.emptyList();
         final BulletCommentsInfoItemsCollector collector =
                 new BulletCommentsInfoItemsCollector(getServiceId());
-        ArrayList<JsonObject> messages = webSocketClient.getMessages();
         for (final JsonObject message : messages) {
             String cmd = message.getString("cmd");
             try {
@@ -115,15 +116,15 @@ public class BilibiliBulletCommentsExtractor extends BulletCommentsExtractor {
 
     @Override
     public void disconnect() {
-        webSocketClient.disconnect();
+        if (webSocketClient != null) webSocketClient.disconnect();
     }
 
     @Override
     public void reconnect() {
-        if (webSocketClient != null && webSocketClient.getWebSocketClient().isClosed()) {
+        if (webSocketClient != null) {
             try {
                 webSocketClient.wrappedReconnect();
-            } catch (URISyntaxException | InterruptedException e) {
+            } catch (URISyntaxException e) {
                 throw new RuntimeException(e);
             }
         }
