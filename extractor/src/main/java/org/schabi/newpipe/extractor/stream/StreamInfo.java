@@ -5,7 +5,6 @@ import org.schabi.newpipe.extractor.channel.StaffInfoItem;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
 import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
-import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.sponsorblock.SponsorBlockApiSettings;
 import org.schabi.newpipe.extractor.sponsorblock.SponsorBlockExtractorHelper;
@@ -13,16 +12,14 @@ import org.schabi.newpipe.extractor.sponsorblock.SponsorBlockSegment;
 import org.schabi.newpipe.extractor.utils.ExtractorHelper;
 
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -95,24 +92,25 @@ public class StreamInfo extends Info {
         final long totalStartedAt = System.nanoTime();
         final SponsorBlockApiSettings sponsorBlockApiSettings = extractor.getService()
                 .getSponsorBlockApiSettings();
-        final AtomicReference<SponsorBlockSegment[]> sponsorBlockSegments =
-                new AtomicReference<>();
-        final CountDownLatch sponsorBlockFinished = new CountDownLatch(1);
-        if (sponsorBlockApiSettings != null) {
-            new Thread(() -> {
-                final long sponsorBlockStartedAt = System.nanoTime();
-                try {
-                    sponsorBlockSegments.set(SponsorBlockExtractorHelper.getSegments(
-                            extractor, sponsorBlockApiSettings));
-                } catch (UnsupportedEncodingException | ParsingException e) {
-                    e.printStackTrace();
-                } finally {
-                    logPerformance(performanceId, "sponsorBlock.request", sponsorBlockStartedAt);
-                    sponsorBlockFinished.countDown();
-                }
-            }, "SponsorBlock-" + performanceId).start();
+        final CompletableFuture<SponsorBlockSegment[]> request = sponsorBlockApiSettings == null
+                ? null : SponsorBlockExtractorHelper.getSegmentsAsync(extractor, sponsorBlockApiSettings);
+        if (request != null) {
+            request.whenComplete((segments, error) ->
+                    logPerformance(performanceId, "sponsorBlock.request", totalStartedAt));
         }
+        try {
+            final StreamInfo info = extractInfo(extractor, performanceId);
+            if (request != null) info.attachSponsorBlock(request);
+            logPerformance(performanceId, "streamInfo.total", totalStartedAt);
+            return info;
+        } catch (final IOException | ExtractionException | RuntimeException error) {
+            if (request != null) request.cancel(false);
+            throw error;
+        }
+    }
 
+    private static StreamInfo extractInfo(final StreamExtractor extractor, final String performanceId)
+            throws ExtractionException, IOException {
         long stageStartedAt = System.nanoTime();
         extractor.fetchPage();
         logPerformance(performanceId, "streamInfo.fetchPage", stageStartedAt);
@@ -127,20 +125,6 @@ public class StreamInfo extends Info {
             stageStartedAt = System.nanoTime();
             extractOptionalData(streamInfo, extractor);
             logPerformance(performanceId, "streamInfo.optional", stageStartedAt);
-            if (sponsorBlockApiSettings != null) {
-                final long startTime = System.nanoTime();
-                try {
-                    sponsorBlockFinished.await(3, TimeUnit.SECONDS);
-                } catch (final InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                final SponsorBlockSegment[] segments = sponsorBlockSegments.get();
-                if (segments != null) {
-                    streamInfo.setSponsorBlockSegments(segments);
-                }
-                logPerformance(performanceId, "sponsorBlock.wait", startTime);
-            }
-            logPerformance(performanceId, "streamInfo.total", totalStartedAt);
             return streamInfo;
 
         } catch (final ExtractionException e) {
@@ -588,7 +572,28 @@ public class StreamInfo extends Info {
     private List<StreamInfoItem> partitions = new ArrayList<>();
     private boolean shortFormContent = false;
     private List<SponsorBlockSegment> sponsorBlockSegments = new ArrayList<>();
-    private boolean fetchSponsorBlockFinished = false;
+    private volatile boolean fetchSponsorBlockFinished;
+    private transient CompletableFuture<Void> sponsorBlockReady;
+
+    void attachSponsorBlock(final CompletableFuture<SponsorBlockSegment[]> request) {
+        sponsorBlockReady = request.handle((segments, error) -> {
+            synchronized (this) {
+                // Preserve pending or submitted segments created locally during the request.
+                if (segments != null) Collections.addAll(sponsorBlockSegments, segments);
+                fetchSponsorBlockFinished = true;
+            }
+            return null;
+        });
+    }
+
+    /** Runs on the completing thread, or immediately if the result is already available. */
+    public void onSponsorBlockReady(final Runnable action) {
+        if (sponsorBlockReady == null) {
+            action.run();
+        } else {
+            sponsorBlockReady.thenRun(action);
+        }
+    }
     private boolean membersOnly = false;
 
     /**
@@ -1053,24 +1058,24 @@ public class StreamInfo extends Info {
         this.shortFormContent = isShortFormContent;
     }
 
-    public SponsorBlockSegment[] getSponsorBlockSegments() {
+    public synchronized SponsorBlockSegment[] getSponsorBlockSegments() {
         return sponsorBlockSegments.toArray(new SponsorBlockSegment[0]);
     }
 
-    public void setSponsorBlockSegments(final SponsorBlockSegment[] sponsorBlockSegments) {
+    public synchronized void setSponsorBlockSegments(final SponsorBlockSegment[] sponsorBlockSegments) {
         this.sponsorBlockSegments.clear();
         Collections.addAll(this.sponsorBlockSegments, sponsorBlockSegments);
     }
 
-    public void addSponsorBlockSegment(final SponsorBlockSegment sponsorBlockSegment) {
+    public synchronized void addSponsorBlockSegment(final SponsorBlockSegment sponsorBlockSegment) {
         sponsorBlockSegments.add(sponsorBlockSegment);
     }
 
-    public void removeSponsorBlockSegment(final SponsorBlockSegment sponsorBlockSegment) {
+    public synchronized void removeSponsorBlockSegment(final SponsorBlockSegment sponsorBlockSegment) {
         sponsorBlockSegments.remove(sponsorBlockSegment);
     }
 
-    public void removeSponsorBlockSegment(final String uuid) {
+    public synchronized void removeSponsorBlockSegment(final String uuid) {
         SponsorBlockSegment target = null;
         for (final SponsorBlockSegment segment : sponsorBlockSegments) {
             if (segment.uuid.equals(uuid)) {
